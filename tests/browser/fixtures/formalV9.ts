@@ -520,8 +520,7 @@ export async function inspectRecoveryIdentity(page: Page) {
 
 export function dateKeyAtStartOfBrowserWeek(offsetDays: number): string {
   const today = new Date()
-  const mondayOffset = (today.getDay() + 6) % 7
-  const target = new Date(today.getFullYear(), today.getMonth(), today.getDate() - mondayOffset + offsetDays, 12)
+  const target = new Date(today.getFullYear(), today.getMonth(), today.getDate() - today.getDay() + 1 + offsetDays, 12)
   const year = target.getFullYear()
   const month = String(target.getMonth() + 1).padStart(2, '0')
   const day = String(target.getDate()).padStart(2, '0')

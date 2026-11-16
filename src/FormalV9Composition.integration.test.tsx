@@ -31,6 +31,7 @@ const stored = (): AppDataV9 => JSON.parse(localStorage.getItem(APP_DATA_V9_KEY)
 const revision = () => JSON.parse(localStorage.getItem(V9_ACTIVATION_KEY)!).documentRevision as number
 const locks = { request: async (_name: string, _options: unknown, operation: (lock: unknown) => Promise<unknown>) => operation({}) }
 const transfer = () => ({ effectAllowed: '', setData: vi.fn(), getData: vi.fn() })
+const visibleMonday = () => addDays(startOfWeek(new Date(), 0), 1)
 
 beforeEach(() => {
   localStorage.clear()
@@ -113,7 +114,7 @@ function freshLessonDraftFixture(configureMath = false) {
   }, 'unconfigured-math')
   if (configureMath) data = configureTeacherSubjectV9(data, result.projectA, 'teacher-a', result.seniorA.id,
     'unconfigured-math', 'configured-math-relation')
-  const currentMonday = toDateKey(startOfWeek(new Date()))
+  const currentMonday = toDateKey(visibleMonday())
   data = { ...data, teachingUnits: data.teachingUnits.map((item) => item.id === result.seniorA.id
     ? { ...item, weekCycle: { enabled: true, anchorDate: currentMonday, anchorPattern: 'B' as const } }
     : item) }
@@ -123,7 +124,7 @@ function freshLessonDraftFixture(configureMath = false) {
 function readableFixture() {
   const result = fixture()
   let data = structuredClone(result.data)
-  const monday = startOfWeek(new Date())
+  const monday = visibleMonday()
   const mondayKey = toDateKey(monday)
   data.teachingUnits = data.teachingUnits.map((unit) => ({ ...unit, startDate: '2020-01-01', endDate: '2035-12-31',
     weekCycle: { enabled: true, anchorDate: mondayKey,
@@ -174,7 +175,7 @@ function occurrenceFixture(options: { blocker?: boolean; cancelled?: boolean; on
   grouped?: boolean } = {}) {
   const result = fixture()
   const data = structuredClone(result.data)
-  const monday = startOfWeek(new Date())
+  const monday = visibleMonday()
   const mondayKey = toDateKey(monday)
   const senior = data.teachingUnits.find((item) => item.id === result.seniorA.id)!
   senior.startDate = toDateKey(addDays(monday, -28))
@@ -259,6 +260,346 @@ function unsetAcademicFixture(withTimetable = false) {
 }
 
 describe('formal V9 management composition', () => {
+  it.each([
+    ['週日', 15], ['週一', 16], ['週六', 21],
+  ])('returns to the Sunday-first local week from %s and follows the clock after midnight', (weekday, day) => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      vi.setSystemTime(new Date(2026, 10, day, 0, 30))
+      const f = readableFixture()
+      render(<FormalV9Workspace data={f.data} selection={{ projectId: f.projectA, timetableId: 'teacher-a' }}
+        onProjectChange={vi.fn()} onTimetableChange={vi.fn()} source={{ kind: 'preview' }}
+        initialWeekStart={fromDateKey('2027-01-04')} />)
+      const range = () => document.querySelector('.week-controls strong')?.textContent
+      const calendarDates = () => [...document.querySelectorAll('.overview-day')]
+        .map((item) => item.getAttribute('aria-label')?.slice(0, 10))
+      const expectedDates = Array.from({ length: 7 }, (_, index) =>
+        toDateKey(addDays(fromDateKey('2026-11-15'), index)))
+      fireEvent.click(screen.getByRole('button', { name: '今天' }))
+      expect(range()).toBe('2026年 11月15日－11月21日')
+      expect(calendarDates()).toEqual(expectedDates)
+      expect(document.querySelector('.overview-day[aria-current="date"]')?.getAttribute('aria-label'))
+        .toBe(`2026-11-${day} ${weekday}`)
+      expect(screen.getByText('目前教師會議')).toBeTruthy()
+      expect(screen.getByText('目前教師活動')).toBeTruthy()
+      fireEvent.click(screen.getByRole('button', { name: '上一週' }))
+      expect(range()).toBe('2026年 11月8日－11月14日')
+      expect(document.querySelector('.overview-day[aria-current="date"]')).toBeNull()
+      fireEvent.click(screen.getByRole('button', { name: '今天' }))
+      fireEvent.click(screen.getByRole('button', { name: '下一週' }))
+      expect(range()).toBe('2026年 11月22日－11月28日')
+      fireEvent.click(screen.getByRole('button', { name: '今天' }))
+      fireEvent.click(screen.getByRole('button', { name: '我的課表' }))
+      expect(document.querySelector('.multi-day-column[aria-current="date"]')?.getAttribute('aria-label'))
+        .toBe(day === 15 || day === 21 ? undefined : `2026-11-${day} 課表`)
+      fireEvent.click(screen.getByRole('button', { name: '七天' }))
+      expect([...document.querySelectorAll('.multi-day-column')]
+        .map((item) => item.getAttribute('aria-label')?.slice(0, 10))).toEqual(expectedDates)
+      expect(document.querySelector('.multi-day-column header')?.textContent).toContain('週日')
+      expect(document.querySelector('.multi-day-column[aria-current="date"]')?.getAttribute('aria-label'))
+        .toBe(`2026-11-${day} 課表`)
+      expect(screen.getByText('目前教師會議')).toBeTruthy()
+      fireEvent.click(screen.getByRole('button', { name: '總覽' }))
+      expect(calendarDates()[0]).toBe('2026-11-15')
+      vi.setSystemTime(new Date(2026, 10, 22, 0, 30))
+      fireEvent.click(screen.getByRole('button', { name: '今天' }))
+      expect(range()).toBe('2026年 11月22日－11月28日')
+      expect(calendarDates()[0]).toBe('2026-11-22')
+      expect(document.querySelector('.overview-day[aria-current="date"]')?.getAttribute('aria-label'))
+        .toBe('2026-11-22 週日')
+    } finally { vi.useRealTimers() }
+  })
+
+  it.each([['行事曆', 'overview-day', 15], ['課表', 'multi-day-column', 16]] as const)(
+    '%s updates its today marker after local midnight without navigation', (viewName, className, day) => {
+      vi.useFakeTimers()
+      try {
+        vi.setSystemTime(new Date(2026, 10, day, 23, 59, 58))
+        const f = readableFixture()
+        render(<FormalV9Workspace data={f.data}
+          selection={{ projectId: f.projectA, timetableId: 'teacher-a' }}
+          onProjectChange={vi.fn()} onTimetableChange={vi.fn()} source={{ kind: 'preview' }} />)
+        if (viewName === '課表') {
+          fireEvent.click(screen.getByRole('button', { name: '我的課表' }))
+        }
+        const marked = () => document.querySelector(`.${className}[aria-current="date"]`)
+          ?.getAttribute('aria-label')?.slice(0, 10)
+        expect(marked()).toBe(`2026-11-${day}`)
+        act(() => { vi.advanceTimersByTime(3_000) })
+        expect(marked()).toBe(`2026-11-${day + 1}`)
+      } finally { vi.useRealTimers() }
+    })
+
+  it('keeps the Sunday-first date when switching teacher and project scopes', () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      vi.setSystemTime(new Date(2026, 10, 15, 12))
+      const f = readableFixture()
+      const props = { data: f.data, onProjectChange: vi.fn(), onTimetableChange: vi.fn(),
+        source: { kind: 'preview' as const } }
+      const view = render(<FormalV9Workspace {...props}
+        selection={{ projectId: f.projectA, timetableId: 'teacher-a' }} />)
+      const firstDay = () => document.querySelector('.overview-day')?.getAttribute('aria-label')?.slice(0, 10)
+      expect(firstDay()).toBe('2026-11-15')
+      expect(document.querySelector('.overview-day[aria-current="date"]')?.getAttribute('aria-label'))
+        .toBe('2026-11-15 週日')
+      expect(screen.getByText('目前教師會議')).toBeTruthy()
+      view.rerender(<FormalV9Workspace {...props}
+        selection={{ projectId: f.projectA, timetableId: 'teacher-b' }} />)
+      expect(firstDay()).toBe('2026-11-15')
+      expect(document.querySelector('.overview-day[aria-current="date"]')?.getAttribute('aria-label'))
+        .toBe('2026-11-15 週日')
+      expect(screen.getByText('其他教師會議')).toBeTruthy()
+      expect(screen.queryByText('目前教師會議')).toBeNull()
+      view.rerender(<FormalV9Workspace {...props}
+        selection={{ projectId: f.projectB, timetableId: 'teacher-c' }} />)
+      expect(firstDay()).toBe('2026-11-15')
+      expect(document.querySelector('.overview-day[aria-current="date"]')?.getAttribute('aria-label'))
+        .toBe('2026-11-15 週日')
+      expect(screen.getByText('其他專案會議')).toBeTruthy()
+    } finally { vi.useRealTimers() }
+  })
+
+  it('marks the actual local date across a year boundary without changing the selected week', () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      vi.setSystemTime(new Date(2026, 11, 31, 23, 59))
+      const f = readableFixture()
+      render(<FormalV9Workspace data={f.data} selection={{ projectId: f.projectA, timetableId: 'teacher-a' }}
+        onProjectChange={vi.fn()} onTimetableChange={vi.fn()} source={{ kind: 'preview' }} />)
+      const marked = () => document.querySelector('.overview-day[aria-current="date"]')?.getAttribute('aria-label')
+      expect(marked()).toBe('2026-12-31 週四')
+      fireEvent.click(screen.getByRole('button', { name: '下一週' }))
+      expect(marked()).toBeUndefined()
+      vi.setSystemTime(new Date(2027, 0, 1, 0, 1))
+      fireEvent.click(screen.getByRole('button', { name: '今天' }))
+      expect(marked()).toBe('2027-01-01 週五')
+    } finally { vi.useRealTimers() }
+  })
+
+  it('uses the shared 24-hour and five-minute choices for Meeting and Activity create/edit', async () => {
+    const f = fixture()
+    const data = { ...f.data, teachingUnits: f.data.teachingUnits.filter((item) => item.id !== 'junior-a'),
+      classes: f.data.classes.filter((item) => item.teachingUnitId !== 'junior-a') }
+    await activate(data)
+    await mount()
+    fireEvent.click(screen.getByRole('button', { name: '會議與活動' }))
+    const dialog = screen.getByRole('dialog', { name: '會議與活動' })
+    const choose = (name: string, value: string) => fireEvent.change(within(dialog).getByLabelText(name),
+      { target: { value } })
+    for (const [kind, label, startMinute, endMinute] of [
+      ['meeting', '會議', '00', '05'], ['activity', '活動', '10', '55'],
+    ] as const) {
+      const before = revision()
+      fireEvent.click(within(dialog).getByRole('button', { name: `新增${label}` }))
+      for (const name of ['開始小時', '結束小時']) {
+        const options = [...within(dialog).getByLabelText<HTMLSelectElement>(name).options].map((item) => item.value)
+        expect(options).toEqual(Array.from({ length: 24 }, (_, index) => String(index).padStart(2, '0')))
+      }
+      for (const name of ['開始分鐘', '結束分鐘']) {
+        const options = [...within(dialog).getByLabelText<HTMLSelectElement>(name).options].map((item) => item.value)
+        expect(options).toEqual(Array.from({ length: 12 }, (_, index) => String(index * 5).padStart(2, '0')))
+      }
+      fireEvent.change(within(dialog).getByLabelText('事件名稱'), { target: { value: `${label}時間` } })
+      choose('開始小時', '08'); choose('開始分鐘', startMinute)
+      choose('結束小時', '08'); choose('結束分鐘', endMinute)
+      if (kind === 'meeting') {
+        choose('開始分鐘', '10')
+        fireEvent.click(within(dialog).getByRole('button', { name: '儲存' }))
+        expect(within(dialog).getByRole('alert')).toBeTruthy()
+        expect(revision()).toBe(before)
+        choose('開始分鐘', startMinute)
+      }
+      fireEvent.click(within(dialog).getByRole('button', { name: '儲存' }))
+      await waitForVerifiedV9(before + 1)
+      await waitFor(() => expect(within(dialog).getByText(`${label}時間`)).toBeTruthy())
+      const created = stored().events.find((item) => item.title === `${label}時間`)
+      expect(created).toMatchObject({ type: kind, startTime: `08:${startMinute}`, endTime: `08:${endMinute}` })
+      fireEvent.click(within(within(dialog).getByText(`${label}時間`).closest('.event-row') as HTMLElement)
+        .getByRole('button', { name: '編輯' }))
+      choose('開始小時', '09'); choose('結束小時', '10')
+      expect((within(dialog).getByLabelText('開始分鐘') as HTMLSelectElement).value).toBe(startMinute)
+      expect((within(dialog).getByLabelText('結束分鐘') as HTMLSelectElement).value).toBe(endMinute)
+      fireEvent.click(within(dialog).getByRole('button', { name: '儲存' }))
+      await waitForVerifiedV9(before + 2)
+      await waitFor(() => expect(within(dialog).getByText(`${label}時間`)).toBeTruthy())
+      expect(stored().events.find((item) => item.id === created?.id))
+        .toMatchObject({ startTime: `09:${startMinute}`, endTime: `10:${endMinute}` })
+    }
+  })
+
+  it('keeps legacy off-grid minutes until the user explicitly changes each minute', async () => {
+    const f = readableFixture()
+    const data = structuredClone(f.data)
+    data.events = data.events.map((item) => item.id === 'visible-meeting' || item.id === 'visible-activity'
+      ? { ...item, startTime: '08:07', endTime: '09:13' } : item)
+    await activate(data)
+    const view = await mount()
+    fireEvent.click(screen.getByRole('button', { name: '會議與活動' }))
+    const dialog = screen.getByRole('dialog', { name: '會議與活動' })
+    const edit = (title: string) => fireEvent.click(within(within(dialog).getByText(title)
+      .closest('.event-row') as HTMLElement).getByRole('button', { name: '編輯' }))
+    for (const [id, title] of [['visible-meeting', '目前教師會議'],
+      ['visible-activity', '目前教師活動']] as const) {
+      const before = revision()
+      edit(title)
+      expect((within(dialog).getByLabelText('開始分鐘') as HTMLSelectElement).value).toBe('07')
+      expect((within(dialog).getByLabelText('結束分鐘') as HTMLSelectElement).value).toBe('13')
+      expect(within(dialog).getByRole('option', { name: '07（原始值）' })).toBeTruthy()
+      expect(within(dialog).getByRole('option', { name: '13（原始值）' })).toBeTruthy()
+      fireEvent.change(within(dialog).getByLabelText('事件名稱'), { target: { value: `${title}修改` } })
+      fireEvent.click(within(dialog).getByRole('button', { name: '儲存' }))
+      await waitForVerifiedV9(before + 1)
+      await waitFor(() => expect(within(dialog).getByText(`${title}修改`)).toBeTruthy())
+      expect(stored().events.find((item) => item.id === id))
+        .toMatchObject({ startTime: '08:07', endTime: '09:13' })
+    }
+    edit('目前教師會議修改')
+    fireEvent.change(within(dialog).getByLabelText('開始小時'), { target: { value: '09' } })
+    fireEvent.change(within(dialog).getByLabelText('結束小時'), { target: { value: '10' } })
+    expect((within(dialog).getByLabelText('開始分鐘') as HTMLSelectElement).value).toBe('07')
+    expect((within(dialog).getByLabelText('結束分鐘') as HTMLSelectElement).value).toBe('13')
+    fireEvent.change(within(dialog).getByLabelText('開始分鐘'), { target: { value: '05' } })
+    expect(within(dialog).queryByRole('option', { name: '07（原始值）' })).toBeNull()
+    fireEvent.click(within(dialog).getByRole('button', { name: '儲存' }))
+    await waitFor(() => expect(stored().events.find((item) => item.id === 'visible-meeting'))
+      .toMatchObject({ startTime: '09:05', endTime: '10:13' }))
+    closeDialog()
+    view.unmount()
+    await mount()
+    expect(stored().events.find((item) => item.id === 'visible-activity'))
+      .toMatchObject({ startTime: '08:07', endTime: '09:13' })
+  })
+  it('manages one-unit Meeting and Activity through the real Host, confirmation, backup and reload', async () => {
+    const f = fixture()
+    const data = { ...f.data,
+      teachingUnits: f.data.teachingUnits.filter((item) => item.id !== 'junior-a'),
+      classes: f.data.classes.filter((item) => item.teachingUnitId !== 'junior-a') }
+    await activate(data)
+    const view = await mount()
+    fireEvent.click(screen.getByRole('button', { name: '會議與活動' }))
+    const dialog = screen.getByRole('dialog', { name: '會議與活動' })
+    expect(within(dialog).getByText('目前沒有會議或活動。')).toBeTruthy()
+    for (const [kind, label] of [['meeting', '會議'], ['activity', '活動']] as const) {
+      const before = revision()
+      fireEvent.click(within(dialog).getByRole('button', { name: `新增${label}` }))
+      fireEvent.change(within(dialog).getByLabelText('事件名稱'), { target: { value: `${label}原名` } })
+      fireEvent.click(within(dialog).getByRole('button', { name: '儲存' }))
+      await waitForVerifiedV9(before + 1)
+      await waitFor(() => expect(within(dialog).getByText(`${label}原名`)).toBeTruthy())
+      expect(stored().events.find((item) => item.title === `${label}原名`))
+        .toMatchObject({ type: kind, projectId: f.projectA, timetableId: 'teacher-a',
+          teachingUnitId: f.seniorA.id, ownershipStatus: 'resolved' })
+      const row = within(dialog).getByText(`${label}原名`).closest('.event-row')!
+      fireEvent.click(within(row as HTMLElement).getByRole('button', { name: '編輯' }))
+      fireEvent.change(within(dialog).getByLabelText('事件名稱'), { target: { value: `${label}修改` } })
+      fireEvent.click(within(dialog).getByRole('button', { name: '儲存' }))
+      await waitForVerifiedV9(before + 2)
+      await waitFor(() => expect(within(dialog).getByText(`${label}修改`)).toBeTruthy())
+      fireEvent.click(within(within(dialog).getByText(`${label}修改`).closest('.event-row') as HTMLElement)
+        .getByRole('button', { name: '編輯' }))
+      fireEvent.click(within(dialog).getByRole('button', { name: '刪除事件' }))
+      expect(within(dialog).getByText(`永久刪除「${label}修改」？`)).toBeTruthy()
+      expect(within(dialog).getByText(`日期：${toDateKey(new Date())}`)).toBeTruthy()
+      fireEvent.click(within(dialog).getByRole('button', { name: '取消' }))
+      expect(stored().events.some((item) => item.title === `${label}修改`)).toBe(true)
+      fireEvent.click(within(dialog).getByRole('button', { name: '刪除事件' }))
+      fireEvent.click(within(dialog).getByRole('button', { name: '確認刪除事件' }))
+      await waitForVerifiedV9(before + 3)
+      await waitFor(() => expect(within(dialog).queryByText(`${label}修改`)).toBeNull())
+      expect(autoBackupKeys().some((key) => JSON.parse(localStorage.getItem(key)!).operation === 'delete-event')).toBe(true)
+    }
+    closeDialog()
+    view.unmount()
+    await mount()
+    expect(stored().events).toEqual([])
+  })
+
+  it('shows only selected teacher Events and requires an explicit multi-unit choice', async () => {
+    const f = readableFixture()
+    await activate(f.data)
+    await mount()
+    const originalRevision = revision()
+    fireEvent.click(screen.getByRole('button', { name: '會議與活動' }))
+    const dialog = screen.getByRole('dialog', { name: '會議與活動' })
+    expect(within(dialog).getByText('目前教師會議')).toBeTruthy()
+    expect(within(dialog).getByText('目前教師活動')).toBeTruthy()
+    expect(within(dialog).queryByText('其他教師會議')).toBeNull()
+    expect(within(dialog).queryByText('其他專案會議')).toBeNull()
+    expect(within(dialog).queryByText('未解析事件')).toBeNull()
+    fireEvent.click(within(dialog).getByRole('button', { name: '新增會議' }))
+    expect(within(dialog).getByText('請明確選擇此事件所屬的學制。')).toBeTruthy()
+    expect((within(dialog).getByRole('button', { name: '儲存' }) as HTMLButtonElement).disabled).toBe(true)
+    expect(revision()).toBe(originalRevision)
+    fireEvent.change(within(dialog).getByLabelText('選擇學制'), { target: { value: 'junior-a' } })
+    fireEvent.change(within(dialog).getByLabelText('事件名稱'), { target: { value: '國中部會議' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: '儲存' }))
+    await waitForVerifiedV9(originalRevision + 1)
+    expect(stored().events.find((item) => item.title === '國中部會議'))
+      .toMatchObject({ teachingUnitId: 'junior-a', timetableId: 'teacher-a' })
+    await waitFor(() => expect(within(dialog).getByText('國中部會議')).toBeTruthy())
+    fireEvent.click(within(dialog).getByRole('button', { name: '關閉' }))
+    chooseTeacher(/乙課表/)
+    fireEvent.click(screen.getByRole('button', { name: '會議與活動' }))
+    expect(within(screen.getByRole('dialog', { name: '會議與活動' })).getByText('其他教師會議')).toBeTruthy()
+    expect(screen.queryByText('目前教師會議')).toBeNull()
+  })
+
+  it('retains the Event when protected deletion backup fails', async () => {
+    const f = readableFixture()
+    await activate(f.data)
+    await mount()
+    const originalRevision = revision()
+    fireEvent.click(screen.getByRole('button', { name: '會議與活動' }))
+    const dialog = screen.getByRole('dialog', { name: '會議與活動' })
+    fireEvent.click(within(within(dialog).getByText('目前教師會議').closest('.event-row') as HTMLElement)
+      .getByRole('button', { name: '編輯' }))
+    fireEvent.click(within(dialog).getByRole('button', { name: '刪除事件' }))
+    const originalSetItem = Storage.prototype.setItem
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, key, value) {
+      if (key.startsWith(V9_AUTO_BACKUP_PREFIX)) throw new Error('backup rejected')
+      return originalSetItem.call(this, key, value)
+    })
+    fireEvent.click(within(dialog).getByRole('button', { name: '確認刪除事件' }))
+    await waitFor(() => expect(within(dialog).getByRole('alert')).toBeTruthy())
+    expect(stored().events.some((item) => item.id === 'visible-meeting')).toBe(true)
+    expect(revision()).toBe(originalRevision)
+  })
+
+  it('protects Event drafts on Escape and returns focus to the Sidebar trigger', async () => {
+    const f = fixture()
+    await activate(f.data)
+    await mount()
+    const trigger = screen.getByRole('button', { name: '會議與活動' })
+    trigger.focus()
+    fireEvent.click(trigger)
+    const dialog = screen.getByRole('dialog', { name: '會議與活動' })
+    fireEvent.click(within(dialog).getByRole('button', { name: '新增會議' }))
+    fireEvent.change(within(dialog).getByLabelText('事件名稱'), { target: { value: '未儲存草稿' } })
+    vi.mocked(window.confirm).mockReturnValueOnce(false)
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect((within(dialog).getByLabelText('事件名稱') as HTMLInputElement).value).toBe('未儲存草稿')
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(within(dialog).getByRole('button', { name: '新增會議' })).toBeTruthy()
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(screen.queryByRole('dialog', { name: '會議與活動' })).toBeNull()
+    expect(document.activeElement).toBe(trigger)
+    expect(stored().events).toEqual([])
+  })
+
+  it('keeps Event inspection available in a read-only workspace', () => {
+    const f = readableFixture()
+    render(<FormalV9Workspace data={f.data} selection={{ projectId: f.projectA, timetableId: 'teacher-a' }}
+      onProjectChange={vi.fn()} onTimetableChange={vi.fn()} source={{ kind: 'preview' }} />)
+    fireEvent.click(screen.getByRole('button', { name: '會議與活動' }))
+    const dialog = screen.getByRole('dialog', { name: '會議與活動' })
+    expect(within(dialog).getByText('目前教師會議')).toBeTruthy()
+    expect((within(dialog).getByRole('button', { name: '新增會議' }) as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.click(within(within(dialog).getByText('目前教師會議').closest('.event-row') as HTMLElement)
+      .getByRole('button', { name: '查看' }))
+    expect((within(dialog).getByLabelText('事件名稱') as HTMLInputElement).value).toBe('目前教師會議')
+    expect((within(dialog).getByRole('button', { name: '儲存' }) as HTMLButtonElement).disabled).toBe(true)
+  })
   it('mounts the real V9 tree from the formal entry without writing during Host readiness', async () => {
     await activate()
     const writes = vi.spyOn(Storage.prototype, 'setItem')
@@ -270,11 +611,16 @@ describe('formal V9 management composition', () => {
     expect(document.querySelector('.app-shell')?.classList.contains('sidebar-is-collapsed')).toBe(false)
     expect((screen.getByRole('button', { name: '總覽' }) as HTMLButtonElement).disabled).toBe(false)
     expect((screen.getByRole('button', { name: '我的課表' }) as HTMLButtonElement).disabled).toBe(false)
-    expect((screen.getByRole('button', { name: '會議與活動' }) as HTMLButtonElement).disabled).toBe(true)
+    expect((screen.getByRole('button', { name: '會議與活動' }) as HTMLButtonElement).disabled).toBe(false)
     expect((screen.getByRole('button', { name: '手機導覽：總覽' }) as HTMLButtonElement).disabled).toBe(false)
     expect((screen.getByRole('button', { name: '手機導覽：我的課表' }) as HTMLButtonElement).disabled).toBe(false)
-    expect((screen.getByRole('button', { name: '手機導覽：會議與活動' }) as HTMLButtonElement).disabled).toBe(true)
+    expect((screen.getByRole('button', { name: '手機導覽：會議與活動' }) as HTMLButtonElement).disabled).toBe(false)
     expect((screen.getByRole('button', { name: '查看範例' }) as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: '會議與活動' }))
+    const eventDialog = screen.getByRole('dialog', { name: '會議與活動' })
+    expect(within(eventDialog).getByText('請先選擇有效的專案與教師課表。')).toBeTruthy()
+    expect((within(eventDialog).getByRole('button', { name: '新增會議' }) as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.click(within(eventDialog).getByRole('button', { name: /^關閉$/ }))
     expect(writes).not.toHaveBeenCalled()
     entry.unmount()
   })
@@ -305,13 +651,15 @@ describe('formal V9 management composition', () => {
     fireEvent.click(screen.getByRole('button', { name: '我的課表' }))
     expect(screen.getByRole('heading', { name: '跨校週課表' })).toBeTruthy()
     expect(screen.getByText('尚未設定學期')).toBeTruthy()
-    expect((screen.getByRole('button', { name: '會議與活動' }) as HTMLButtonElement).disabled).toBe(true)
+    expect((screen.getByRole('button', { name: '會議與活動' }) as HTMLButtonElement).disabled).toBe(false)
     fireEvent.click(screen.getByRole('button', { name: '總覽' }))
     expect(screen.getByRole('heading', { name: '本週行事曆' })).toBeTruthy()
     expect(stored().projects[0]).toMatchObject({ name: '名稱專案', term: null })
     for (const key of ['schools', 'teachingUnits', 'timetables', 'subjects', 'classes',
       'recurringLessons', 'oneOffLessons', 'overrides', 'events', 'teachingProgress'] as const) expect(stored()[key]).toEqual([])
-    expect(new Set(writes.mock.calls.map(([key]) => key))).toEqual(new Set([APP_DATA_V9_KEY, V9_ACTIVATION_KEY]))
+    expect(new Set(writes.mock.calls.map(([key]) => key).filter((key) => !key.startsWith(V9_AUTO_BACKUP_PREFIX))))
+      .toEqual(new Set([APP_DATA_V9_KEY, V9_ACTIVATION_KEY]))
+    expect(writes.mock.calls.filter(([key]) => key.startsWith(V9_AUTO_BACKUP_PREFIX))).toHaveLength(1)
     expect(localStorage.getItem(APP_DATA_V8_KEY)).toBe(rawV8)
     expect(localStorage.getItem(APP_DATA_V7_KEY)).toBeNull()
     expect(useAppDataV4).not.toHaveBeenCalled()
@@ -622,6 +970,8 @@ describe('formal V9 management composition', () => {
     expect(screen.getAllByRole('button', { name: /編輯.*甲專用/ })).toHaveLength(2)
 
     fireEvent.click(screen.getByRole('button', { name: '我的課表' }))
+    expect(screen.getByRole('group', { name: /會議 12:00 至 13:00 目前教師會議/ })).toBeTruthy()
+    expect(screen.getByRole('group', { name: /活動 13:00 至 14:00 目前教師活動/ })).toBeTruthy()
     expect(screen.getAllByText('甲專用')).toHaveLength(2)
     expect(screen.getByText('A 週')).toBeTruthy()
     expect(screen.getByText('B 週')).toBeTruthy()
@@ -654,7 +1004,7 @@ describe('formal V9 management composition', () => {
 
   it.each(['A', 'B'] as const)('shows one %s week label and follows date navigation', async (pattern) => {
     const f = readableFixture()
-    const monday = toDateKey(startOfWeek(new Date()))
+    const monday = toDateKey(visibleMonday())
     f.data.teachingUnits = f.data.teachingUnits.map((unit) => ({ ...unit,
       weekCycle: { enabled: true, anchorDate: monday, anchorPattern: pattern } }))
     render(<FormalV9Workspace data={f.data} selection={{ projectId: f.projectA, timetableId: 'teacher-a' }}
@@ -666,6 +1016,66 @@ describe('formal V9 management composition', () => {
       .toEqual([`${pattern === 'A' ? 'B' : 'A'} 週`])
     fireEvent.click(screen.getByRole('button', { name: '今天' }))
     expect([...document.querySelectorAll('.week-pill strong')].map((node) => node.textContent)).toEqual([`${pattern} 週`])
+  })
+
+  it('shows sorted semester weeks for visible units without changing A/B labels', () => {
+    const f = fixture()
+    f.data.teachingUnits = f.data.teachingUnits.map((unit) => ({ ...unit,
+      startDate: unit.id === f.seniorA.id ? '2026-11-17' : unit.id === 'junior-a' ? '2026-11-10' : '2026-09-01',
+      endDate: '2027-01-31',
+      weekCycle: { enabled: true, anchorDate: '2026-11-16',
+        anchorPattern: unit.id === 'junior-a' ? 'B' as const : 'A' as const },
+    }))
+    render(<FormalV9Workspace data={f.data} selection={{ projectId: f.projectA, timetableId: 'teacher-a' }}
+      onProjectChange={vi.fn()} onTimetableChange={vi.fn()} source={{ kind: 'preview' }}
+      initialWeekStart={fromDateKey('2026-11-15')} />)
+    fireEvent.click(screen.getByRole('button', { name: '我的課表' }))
+    expect([...document.querySelectorAll('.week-pill strong')]).toHaveLength(0)
+    expect([...document.querySelectorAll('.week-pill b')].map((node) => node.textContent)).toEqual(['第 1 週', '第 2 週'])
+    fireEvent.click(screen.getByRole('tab', { name: '各校課表' }))
+    fireEvent.change(screen.getByLabelText('篩選學制'), { target: { value: f.seniorA.id } })
+    expect([...document.querySelectorAll('.week-pill b')].map((node) => node.textContent)).toEqual(['第 1 週'])
+    fireEvent.change(screen.getByLabelText('篩選學制'), { target: { value: 'junior-a' } })
+    expect([...document.querySelectorAll('.week-pill b')].map((node) => node.textContent)).toEqual(['第 2 週'])
+    fireEvent.click(screen.getByRole('tab', { name: '總課表' }))
+    fireEvent.click(screen.getByRole('button', { name: '下一週' }))
+    expect([...document.querySelectorAll('.week-pill strong')].map((node) => node.textContent)).toEqual(['A 週', 'B 週'])
+    expect([...document.querySelectorAll('.week-pill b')].map((node) => node.textContent)).toEqual(['第 2 週', '第 3 週'])
+  })
+
+  it('deduplicates matching weeks and shows a Saturday-only opening week', () => {
+    const f = fixture()
+    f.data.teachingUnits = f.data.teachingUnits.map((unit) => ({ ...unit,
+      startDate: unit.projectId === f.projectA ? '2026-11-21' : '2026-09-01',
+      endDate: '2027-01-31' }))
+    render(<FormalV9Workspace data={f.data} selection={{ projectId: f.projectA, timetableId: 'teacher-a' }}
+      onProjectChange={vi.fn()} onTimetableChange={vi.fn()} source={{ kind: 'preview' }}
+      initialWeekStart={fromDateKey('2026-11-15')} />)
+    fireEvent.click(screen.getByRole('button', { name: '我的課表' }))
+    expect([...document.querySelectorAll('.week-pill strong')]).toHaveLength(0)
+    expect([...document.querySelectorAll('.week-pill b')].map((node) => node.textContent)).toEqual(['第 1 週'])
+    fireEvent.click(screen.getByRole('button', { name: '上一週' }))
+    expect(document.querySelector('.week-pill')).toBeNull()
+  })
+
+  it('takes semester dates only from the selected project across timetable changes', () => {
+    const f = fixture()
+    f.data.teachingUnits = f.data.teachingUnits.map((unit) => ({ ...unit,
+      startDate: unit.projectId === f.projectA ? '2026-11-15' : '2026-09-01',
+      endDate: '2027-01-31' }))
+    const props = { data: f.data, onProjectChange: vi.fn(), onTimetableChange: vi.fn(),
+      source: { kind: 'preview' as const }, initialWeekStart: fromDateKey('2026-11-15') }
+    const view = render(<FormalV9Workspace {...props}
+      selection={{ projectId: f.projectA, timetableId: 'teacher-a' }} />)
+    fireEvent.click(screen.getByRole('button', { name: '我的課表' }))
+    expect([...document.querySelectorAll('.week-pill b')].map((node) => node.textContent)).toEqual(['第 1 週'])
+    view.rerender(<FormalV9Workspace {...props}
+      selection={{ projectId: f.projectB, timetableId: 'teacher-c' }} />)
+    expect([...document.querySelectorAll('.week-pill b')].map((node) => node.textContent)).toEqual(['第 12 週'])
+    view.rerender(<FormalV9Workspace {...props}
+      selection={{ projectId: f.projectA, timetableId: 'teacher-b' }} />)
+    expect([...document.querySelectorAll('.week-pill b')].map((node) => node.textContent)).toEqual(['第 1 週'])
+    expect(document.querySelector('.week-pill')?.textContent).not.toContain('國中部')
   })
 
   it('matches the fixed A-week occurrence across a year boundary', () => {
@@ -710,12 +1120,14 @@ describe('formal V9 management composition', () => {
     render(<FormalV9Workspace data={f.data} selection={{ projectId: f.projectA, timetableId: 'teacher-a' }}
       onProjectChange={vi.fn()} onTimetableChange={vi.fn()} source={{ kind: 'preview' }} />)
     fireEvent.click(screen.getByRole('button', { name: '我的課表' }))
-    expect(document.querySelector('.week-pill')).toBeNull()
+    expect(document.querySelectorAll('.week-pill strong')).toHaveLength(0)
+    expect(document.querySelectorAll('.week-pill b')).toHaveLength(1)
     fireEvent.click(screen.getByRole('tab', { name: '各校課表' }))
     fireEvent.change(screen.getByLabelText('篩選學制'), { target: { value: f.seniorA.id } })
     expect(screen.getByText('A 週')).toBeTruthy()
     fireEvent.change(screen.getByLabelText('篩選學制'), { target: { value: 'junior-a' } })
-    expect(document.querySelector('.week-pill')).toBeNull()
+    expect(document.querySelectorAll('.week-pill strong')).toHaveLength(0)
+    expect(document.querySelectorAll('.week-pill b')).toHaveLength(1)
   })
 
   it('hides the week label when every visible unit is outside its date range', () => {
@@ -788,7 +1200,7 @@ describe('formal V9 management composition', () => {
     const f = fixture()
     await initializeFresh(f.data)
     await mount()
-    const date = toDateKey(startOfWeek(new Date()))
+    const date = toDateKey(visibleMonday())
     const nextDate = toDateKey(addDays(fromDateKey(date), 1))
 
     fireEvent.click(screen.getByRole('button', { name: '新增課程' }))
@@ -1284,8 +1696,9 @@ describe('formal V9 management composition', () => {
     expect(custom).toMatchObject({ projectId: f.projectA, timetableId: 'teacher-a' })
     expect(stored().teachingUnitSubjects.some((item) => item.subjectId === custom.id)).toBe(false)
     expect(revision()).toBe(start + 1)
-    expect(writes.mock.calls).toHaveLength(2)
-    expect(new Set(writes.mock.calls.map(([key]) => key))).toEqual(new Set([APP_DATA_V9_KEY, V9_ACTIVATION_KEY]))
+    expect(writes.mock.calls).toHaveLength(3)
+    expect(new Set(writes.mock.calls.map(([key]) => key).filter((key) => !key.startsWith(V9_AUTO_BACKUP_PREFIX))))
+      .toEqual(new Set([APP_DATA_V9_KEY, V9_ACTIVATION_KEY]))
     expect(localStorage.getItem(APP_DATA_V8_KEY)).toBe(rawV8)
     expect(localStorage.getItem(APP_DATA_V7_KEY)).toBeNull()
     expect(useAppDataV4).not.toHaveBeenCalled()
@@ -1322,8 +1735,9 @@ describe('formal V9 management composition', () => {
     expect(stored().classes).toContainEqual(expect.objectContaining({ name: '103', projectId: f.projectA, teachingUnitId: f.seniorA.id }))
     expect(screen.getByRole('form', { name: '新增班級表單' })).toBeTruthy()
     expect(revision()).toBe(start + 1)
-    expect(writes.mock.calls).toHaveLength(2)
-    expect(new Set(writes.mock.calls.map(([key]) => key))).toEqual(new Set([APP_DATA_V9_KEY, V9_ACTIVATION_KEY]))
+    expect(writes.mock.calls).toHaveLength(3)
+    expect(new Set(writes.mock.calls.map(([key]) => key).filter((key) => !key.startsWith(V9_AUTO_BACKUP_PREFIX))))
+      .toEqual(new Set([APP_DATA_V9_KEY, V9_ACTIVATION_KEY]))
     expect(localStorage.getItem(APP_DATA_V8_KEY)).toBe(rawV8)
     expect(localStorage.getItem(APP_DATA_V7_KEY)).toBeNull()
     expect(useAppDataV4).not.toHaveBeenCalled()

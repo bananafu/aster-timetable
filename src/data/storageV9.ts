@@ -1,9 +1,11 @@
 import type { AppDataV9 } from '../types/v9'
+import { prepareEventDeletionV9, type EventV9DeleteAuthorization } from './eventMutationsV9'
 import type { SubjectMigrationDecisionV9 } from './subjectMigrationCandidateV9'
 import { fingerprintV7Raw, V8_BOOTSTRAP_KEY, V8_TRANSACTION_KEY } from './activationV8'
 import { APP_DATA_V7_KEY } from './storageV7'
 import { APP_DATA_V8_KEY, createEmptyAppDataV8, TOKI_LEGACY_DATA_KEYS } from './storageV8'
-import { isCompatibleAppDataV9, isSafeAppDataV9Update } from './validators/v9'
+import { isCompatibleAppDataV9, isExactAppDataV9EventDeletion,
+  isSafeAppDataV9Update } from './validators/v9'
 import { withV8StorageLock } from './v8Coordination'
 
 export const APP_DATA_V9_KEY = 'aster-timetable-data-v9'
@@ -15,11 +17,12 @@ export const V9_AUTO_BACKUP_LIMIT = 10
 export type V9HighRiskOperation = 'delete-recurring-lesson' | 'permanently-update-lesson'
   | 'permanently-end-lesson' | 'permanently-swap-lessons'
   | 'delete-one-off-lesson' | 'delete-project' | 'delete-timetable' | 'import-json'
+type V9BackupOperation = V9HighRiskOperation | 'delete-event' | 'ordinary-update'
 export interface V9PreMutationBackup {
   schemaVersion: 1
   kind: 'v9-pre-mutation-backup'
   mutationAttemptId: string
-  operation: V9HighRiskOperation
+  operation: V9BackupOperation
   revision: number
   digest: `sha256:${string}`
   rawDocument: string
@@ -28,7 +31,7 @@ export interface V9PreMutationBackup {
 export interface V9PreMutationBackupEvidence {
   key: string
   mutationAttemptId: string
-  operation: V9HighRiskOperation
+  operation: V9BackupOperation
   revision: number
   digest: `sha256:${string}`
   rawDocument: string
@@ -251,7 +254,7 @@ export async function checkV9WriteEvidence(storage: Pick<Storage, 'getItem'>,
 export type V9PersistenceErrorCode = 'invalid-current' | 'invalid-next' | 'unsafe-update'
   | 'stale-snapshot' | 'activation-conflict' | 'write-failure' | 'readback-failure'
   | 'lock-unavailable' | 'digest-failure' | 'backup-failure' | 'backup-readback-failure'
-  | 'backup-rotation-failure'
+  | 'backup-rotation-failure' | 'rollback-failure' | 'post-write-state-unknown'
 export class V9PersistenceError extends Error {
   constructor(readonly code: V9PersistenceErrorCode) { super(code) }
 }
@@ -279,7 +282,8 @@ async function verifiedAutoBackup(raw: string, key: string): Promise<V9PreMutati
       || key !== `${V9_AUTO_BACKUP_PREFIX}${value.mutationAttemptId}`
       || !['delete-recurring-lesson', 'permanently-update-lesson', 'permanently-end-lesson',
         'permanently-swap-lessons', 'delete-one-off-lesson',
-        'delete-project', 'delete-timetable', 'import-json'].includes(String(value.operation))
+        'delete-project', 'delete-timetable', 'delete-event', 'import-json',
+        'ordinary-update'].includes(String(value.operation))
       || !Number.isSafeInteger(value.revision) || Number(value.revision) < 0
       || !digest(value.digest) || typeof value.rawDocument !== 'string' || !iso(value.createdAt)
       || await fingerprintV7Raw(value.rawDocument) !== value.digest) return null
@@ -290,7 +294,7 @@ async function verifiedAutoBackup(raw: string, key: string): Promise<V9PreMutati
 
 /** Runs only inside the existing V9 persistence lock, after current-document evidence has passed. */
 async function writePreMutationBackup(storage: AutoBackupStorage, expected: {
-  raw: string; revision: number; digest: `sha256:${string}` }, operation: V9HighRiskOperation,
+  raw: string; revision: number; digest: `sha256:${string}` }, operation: V9BackupOperation,
   mutationAttemptId: string,
 ): Promise<V9PreMutationBackupEvidence> {
   const existing: Array<{ key: string; record: V9PreMutationBackup }> = []
@@ -383,7 +387,7 @@ export async function createConfirmedV9ExportSnapshot(storage: Pick<Storage, 'ge
 
 async function persistConfirmedV9Raw(storage: Pick<Storage, 'getItem' | 'setItem'>,
   raw: string, expectedDigest: `sha256:${string}` | null, expected: V9ExpectedSnapshot,
-  highRiskOperation?: V9HighRiskOperation): Promise<V9PersistenceReceipt> {
+  highRiskOperation?: V9BackupOperation): Promise<V9PersistenceReceipt> {
   try {
     return await withV8StorageLock(async () => {
       if (!(await checkV9WriteEvidence(storage, expected.raw, expected.metadataRaw))) {
@@ -399,22 +403,27 @@ async function persistConfirmedV9Raw(storage: Pick<Storage, 'getItem' | 'setItem
       if (expectedDigest !== null && digestNext !== expectedDigest) {
         throw new V9PersistenceError('stale-snapshot')
       }
-      let preMutationBackup: V9PreMutationBackupEvidence | undefined
-      let mutationAttemptId: string | undefined
-      if (highRiskOperation) {
-        if (!isAutoBackupStorage(storage)) throw new V9PersistenceError('backup-failure')
+      // Every write needs a verified old revision for a crash between the two storage keys.
+      // Ordinary writes discard their temporary backup once the new revision is confirmed.
+      if (!isAutoBackupStorage(storage)) throw new V9PersistenceError('backup-failure')
+      const mutationAttemptId = crypto.randomUUID()
+      let preMutationBackup: V9PreMutationBackupEvidence
+      try {
+        preMutationBackup = await writePreMutationBackup(storage, {
+          raw: expected.raw, revision: expected.revision, digest: meta.currentDigest,
+        }, highRiskOperation ?? 'ordinary-update', mutationAttemptId)
+      } catch (cause) {
+        if (cause instanceof V9PersistenceError) throw cause
+        throw new V9PersistenceError('backup-failure')
+      }
+      const discardOrdinaryBackup = () => {
+        if (highRiskOperation) return
         try {
-          mutationAttemptId = crypto.randomUUID()
-          preMutationBackup = await writePreMutationBackup(storage, {
-            raw: expected.raw, revision: expected.revision, digest: meta.currentDigest,
-          }, highRiskOperation, mutationAttemptId)
-        } catch (cause) {
-          if (cause instanceof V9PersistenceError) throw cause
-          throw new V9PersistenceError('backup-failure')
-        }
-        if (!(await checkV9WriteEvidence(storage, expected.raw, expected.metadataRaw))) {
-          throw new V9PersistenceError('activation-conflict')
-        }
+          if (storage.getItem(preMutationBackup.key) !== null) storage.removeItem(preMutationBackup.key)
+        } catch { /* A retained verified backup is safer than a failed cleanup. */ }
+      }
+      if (!(await checkV9WriteEvidence(storage, expected.raw, expected.metadataRaw))) {
+        throw new V9PersistenceError('activation-conflict')
       }
       const updated: V9ActivationRecord = { ...meta, currentDigest: digestNext,
         documentRevision: meta.documentRevision + 1,
@@ -424,23 +433,65 @@ async function persistConfirmedV9Raw(storage: Pick<Storage, 'getItem' | 'setItem
         || storage.getItem(V9_ACTIVATION_KEY) !== expected.metadataRaw) {
         throw new V9PersistenceError('stale-snapshot')
       }
-      if (preMutationBackup && !(await hasPreMutationBackupEvidence(storage, preMutationBackup))) {
+      let backupConfirmed = false
+      try { backupConfirmed = await hasPreMutationBackupEvidence(storage, preMutationBackup) }
+      catch { /* Treat an unreadable backup as failed evidence. */ }
+      if (!backupConfirmed) {
         throw new V9PersistenceError('backup-readback-failure')
       }
-      try { storage.setItem(APP_DATA_V9_KEY, raw) }
-      catch { throw new V9PersistenceError('write-failure') }
-      if (storage.getItem(APP_DATA_V9_KEY) !== raw) throw new V9PersistenceError('readback-failure')
-      if (storage.getItem(V9_ACTIVATION_KEY) !== expected.metadataRaw) {
-        throw new V9PersistenceError('activation-conflict')
-      }
       const updatedRaw = JSON.stringify(updated)
-      try { storage.setItem(V9_ACTIVATION_KEY, updatedRaw) }
-      catch { throw new V9PersistenceError('write-failure') }
-      if (!(await checkV9WriteEvidence(storage, raw, updatedRaw))) {
-        throw new V9PersistenceError('readback-failure')
+      const receipt: V9PersistenceReceipt = { raw, revision: updated.documentRevision,
+        attemptId: updated.attemptId,
+        ...(highRiskOperation && { mutationAttemptId, preMutationBackup }) }
+      try {
+        try { storage.setItem(APP_DATA_V9_KEY, raw) }
+        catch { throw new V9PersistenceError('write-failure') }
+        if (storage.getItem(APP_DATA_V9_KEY) !== raw) throw new V9PersistenceError('readback-failure')
+        if (storage.getItem(V9_ACTIVATION_KEY) !== expected.metadataRaw) {
+          throw new V9PersistenceError('activation-conflict')
+        }
+        try { storage.setItem(V9_ACTIVATION_KEY, updatedRaw) }
+        catch { throw new V9PersistenceError('write-failure') }
+        if (!(await checkV9WriteEvidence(storage, raw, updatedRaw))) {
+          throw new V9PersistenceError('readback-failure')
+        }
+      } catch (cause) {
+        // Reconcile while still holding the Web Lock. Never overwrite an unknown or newer state.
+        let storedDocument: string | null
+        let storedMetadata: string | null
+        try {
+          storedDocument = storage.getItem(APP_DATA_V9_KEY)
+          storedMetadata = storage.getItem(V9_ACTIVATION_KEY)
+        } catch { throw new V9PersistenceError('post-write-state-unknown') }
+        if (storedDocument === raw && storedMetadata === updatedRaw) {
+          if (await checkV9WriteEvidence(storage, raw, updatedRaw)) {
+            discardOrdinaryBackup()
+            return receipt
+          }
+          throw new V9PersistenceError('post-write-state-unknown')
+        }
+        if (storedDocument === expected.raw && storedMetadata === expected.metadataRaw) {
+          discardOrdinaryBackup()
+        } else if (storedDocument === raw && storedMetadata === expected.metadataRaw) {
+          try { storage.setItem(APP_DATA_V9_KEY, expected.raw) }
+          catch { throw new V9PersistenceError('rollback-failure') }
+          let restored = false
+          try {
+            restored = storage.getItem(APP_DATA_V9_KEY) === expected.raw
+              && await checkV9WriteEvidence(storage, expected.raw, expected.metadataRaw)
+          } catch { /* A failed readback cannot confirm restoration. */ }
+          if (!restored) {
+            throw new V9PersistenceError('rollback-failure')
+          }
+          discardOrdinaryBackup()
+        } else {
+          throw new V9PersistenceError('post-write-state-unknown')
+        }
+        if (cause instanceof V9PersistenceError) throw cause
+        throw new V9PersistenceError('post-write-state-unknown')
       }
-      return { raw, revision: updated.documentRevision, attemptId: updated.attemptId,
-        ...(preMutationBackup && mutationAttemptId && { mutationAttemptId, preMutationBackup }) }
+      discardOrdinaryBackup()
+      return receipt
     })
   } catch (cause) {
     if (cause instanceof V9PersistenceError) throw cause
@@ -457,6 +508,20 @@ export async function persistAppDataV9(storage: Pick<Storage, 'getItem' | 'setIt
   if (!isSafeAppDataV9Update(current, next)) throw new V9PersistenceError('unsafe-update')
   if (!matchesExpectedDocument(current, expected.raw)) throw new V9PersistenceError('stale-snapshot')
   return persistConfirmedV9Raw(storage, JSON.stringify(next), null, expected, highRiskOperation)
+}
+
+/** The sole persistence path allowed to remove one resolved Event. No candidate or bypass callback is accepted. */
+export async function persistAuthorizedEventDeletionV9(storage: Pick<Storage, 'getItem' | 'setItem'>,
+  current: AppDataV9, authorization: EventV9DeleteAuthorization,
+  expected: V9ExpectedSnapshot): Promise<V9PersistenceReceipt> {
+  if (!isCompatibleAppDataV9(current)) throw new V9PersistenceError('invalid-current')
+  if (!authorization || authorization.originalRevision !== expected.revision
+    || !matchesExpectedDocument(current, expected.raw)) throw new V9PersistenceError('stale-snapshot')
+  const next = prepareEventDeletionV9(current, authorization)
+  if (!isExactAppDataV9EventDeletion(current, next, authorization.eventId)) {
+    throw new V9PersistenceError('unsafe-update')
+  }
+  return persistConfirmedV9Raw(storage, JSON.stringify(next), null, expected, 'delete-event')
 }
 
 /** Dedicated import-only whole-document replacement. Never exposed through ordinary Host updates. */

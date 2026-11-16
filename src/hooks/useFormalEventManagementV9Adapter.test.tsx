@@ -3,7 +3,10 @@ import { act, cleanup, renderHook } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createEmptyAppDataV8 } from '../data/storageV8'
 import { createBlankProjectV9, createTeacherTimetableV9 } from '../data/teacherSubjectsV9'
-import type { EventV9Scope } from '../data/eventMutationsV9'
+import { createEventV9, prepareEventDeletionV9,
+  type EventV9DeleteAuthorization, type EventV9Scope } from '../data/eventMutationsV9'
+import { fingerprintV7Raw } from '../data/activationV8'
+import { V9_AUTO_BACKUP_PREFIX } from '../data/storageV9'
 import type { FormalV9HostPort } from '../formalRuntime'
 import type { AppDataV9 } from '../types/v9'
 import { useFormalEventManagementV9Adapter } from './useFormalEventManagementV9Adapter'
@@ -37,14 +40,104 @@ function hostFixture(initial: AppDataV9) {
     document = next; revision += 1
     return { raw: JSON.stringify(next), revision, attemptId: `event-${revision}` }
   })
+  const deleteResolvedEventInternal = vi.fn(async (authorization: EventV9DeleteAuthorization) => {
+    const before = document
+    const next = prepareEventDeletionV9(before, authorization)
+    if (hold) await hold
+    if (reject) throw new Error('persist-failed')
+    document = next; revision += 1
+    const mutationAttemptId = '00000000-0000-4000-8000-000000000002'
+    return { raw: JSON.stringify(next), revision, attemptId: `event-${revision}`,
+      mutationAttemptId, preMutationBackup: { key: `${V9_AUTO_BACKUP_PREFIX}${mutationAttemptId}`,
+        mutationAttemptId, operation: 'delete-event' as const, revision: revision - 1,
+        digest: await fingerprintV7Raw(JSON.stringify(before)), rawDocument: JSON.stringify(before) } }
+  })
   const host = { get document() { return document }, status: 'active' as const,
     writable: true, pending: false, receipt: null, get revision() { return revision },
-    errorCode: null, update } satisfies FormalV9HostPort
-  return { host, update, document: () => document, reject() { reject = true },
+    errorCode: null, update, deleteResolvedEventInternal } satisfies FormalV9HostPort
+  return { host, update, deleteResolvedEventInternal, document: () => document,
+    reject() { reject = true },
     hold(promise: Promise<void>) { hold = promise } }
 }
 
 describe('Formal V9 Event adapter', () => {
+  it('exposes protected Meeting and Activity deletion without using ordinary Host update', async () => {
+    const f = fixture()
+    let data = createEventV9(f.data, f.selection, { ...f.draft, type: 'meeting' }, 'meeting')
+    data = createEventV9(data, f.selection, { ...f.draft, type: 'activity' }, 'activity')
+    const state = hostFixture(data)
+    const hook = renderHook(() => useFormalEventManagementV9Adapter(state.host, f.selection))
+    let first!: Awaited<ReturnType<typeof hook.result.current.deleteMeeting>>
+    await act(async () => { first = await hook.result.current.deleteMeeting('meeting') })
+    expect(first).toMatchObject({ affectedId: 'meeting', selection: f.selection,
+      selectionCurrent: true, receipt: { preMutationBackup: { operation: 'delete-event' } } })
+    expect(state.document().events.map((item) => item.id)).toEqual(['activity'])
+    await act(async () => { await hook.result.current.deleteActivity('activity') })
+    expect(state.document().events).toEqual([])
+    expect(state.deleteResolvedEventInternal).toHaveBeenCalledTimes(2)
+    expect(state.update).not.toHaveBeenCalled()
+  })
+
+  it.each(['project', 'timetable'] as const)(
+    'rejects a stale delete callback after %s selection changes', async (kind) => {
+      const f = fixture()
+      const data = createEventV9(f.data, f.selection, { ...f.draft, type: 'meeting' }, 'meeting')
+      const state = hostFixture(data)
+      const hook = renderHook(({ selection }) => useFormalEventManagementV9Adapter(state.host, selection),
+        { initialProps: { selection: f.selection } })
+      const oldDelete = hook.result.current.deleteMeeting
+      hook.rerender({ selection: kind === 'project'
+        ? { projectId: null, timetableId: null }
+        : { ...f.selection, timetableId: 'teacher-b' } })
+      await expect(oldDelete('meeting')).rejects.toMatchObject({ code: 'invalid-scope' })
+      expect(state.deleteResolvedEventInternal).not.toHaveBeenCalled()
+      expect(state.document().events).toEqual(data.events)
+    })
+
+  it('returns the persisted receipt for the captured scope after a mid-write selection switch', async () => {
+    const f = fixture()
+    const data = createEventV9(f.data, f.selection, { ...f.draft, type: 'meeting' }, 'meeting')
+    const state = hostFixture(data)
+    let release!: () => void
+    state.hold(new Promise<void>((resolve) => { release = resolve }))
+    const hook = renderHook(({ selection }) => useFormalEventManagementV9Adapter(state.host, selection),
+      { initialProps: { selection: f.selection } })
+    let first!: Promise<Awaited<ReturnType<typeof hook.result.current.deleteMeeting>>>
+    act(() => { first = hook.result.current.deleteMeeting('meeting') })
+    expect(hook.result.current.pending).toBe(true)
+    await expect(hook.result.current.deleteMeeting('meeting'))
+      .rejects.toMatchObject({ code: 'duplicate-submit' })
+    hook.rerender({ selection: { ...f.selection, timetableId: 'teacher-b' } })
+    release()
+    let result!: Awaited<typeof first>
+    await act(async () => { result = await first })
+    expect(result).toMatchObject({ affectedId: 'meeting', selection: f.selection,
+      selectionCurrent: false, receipt: { revision: 1 } })
+    expect(state.document().events).toEqual([])
+  })
+
+  it('preserves data for readonly, missing capability and rejected deletion', async () => {
+    const f = fixture()
+    const data = createEventV9(f.data, f.selection, { ...f.draft, type: 'meeting' }, 'meeting')
+    const readonly = hostFixture(data)
+    const readonlyHook = renderHook(() => useFormalEventManagementV9Adapter(
+      { ...readonly.host, writable: false }, f.selection))
+    await expect(readonlyHook.result.current.deleteMeeting('meeting'))
+      .rejects.toMatchObject({ code: 'not-writable' })
+    const absent = hostFixture(data)
+    const absentHook = renderHook(() => useFormalEventManagementV9Adapter(
+      { ...absent.host, deleteResolvedEventInternal: undefined }, f.selection))
+    await expect(absentHook.result.current.deleteMeeting('meeting'))
+      .rejects.toMatchObject({ code: 'backup-required' })
+    const rejected = hostFixture(data)
+    rejected.reject()
+    const rejectedHook = renderHook(() => useFormalEventManagementV9Adapter(rejected.host, f.selection))
+    await act(async () => {
+      await expect(rejectedHook.result.current.deleteMeeting('meeting')).rejects.toThrow('persist-failed')
+    })
+    expect(rejected.document().events).toEqual(data.events)
+    expect(rejectedHook.result.current.pending).toBe(false)
+  })
   it('uses the existing Host for Meeting/Activity create and edit', async () => {
     const f = fixture()
     const state = hostFixture(f.data)

@@ -6,7 +6,7 @@ import { V9LocalPreview } from './V9LocalPreview'
 import { createV9LocalPreviewFixture } from './data/v9LocalPreviewFixture'
 import { isCompatibleAppDataV9 } from './data/validators/v9'
 
-afterEach(() => { cleanup(); vi.restoreAllMocks() })
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks() })
 
 describe('V9 localhost memory preview', () => {
   it('builds a fixed compatible V9 document', () => {
@@ -18,6 +18,8 @@ describe('V9 localhost memory preview', () => {
   })
 
   it('renders the shared seven-day Dashboard and five-day Timetable without touching Storage', () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(2026, 2, 1, 12))
     const reads = vi.spyOn(Storage.prototype, 'getItem')
     const writes = vi.spyOn(Storage.prototype, 'setItem')
     const removals = vi.spyOn(Storage.prototype, 'removeItem')

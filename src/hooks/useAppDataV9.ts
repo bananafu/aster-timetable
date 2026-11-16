@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { AppDataV9 } from '../types/v9'
+import { prepareEventDeletionV9, type EventV9DeleteAuthorization } from '../data/eventMutationsV9'
 import { APP_DATA_V7_KEY } from '../data/storageV7'
 import { APP_DATA_V8_KEY } from '../data/storageV8'
 import { V8_BOOTSTRAP_KEY, V8_TRANSACTION_KEY } from '../data/activationV8'
 import { APP_DATA_V9_KEY, V9_ACTIVATION_KEY, checkV9WriteEvidence, loadAppDataV9,
-  createConfirmedV9ExportSnapshot, persistAppDataV9, replaceAppDataV9FromValidatedImport,
+  createConfirmedV9ExportSnapshot, persistAppDataV9, persistAuthorizedEventDeletionV9,
+  replaceAppDataV9FromValidatedImport,
   type V9ConfirmedExportSnapshot, type V9HighRiskOperation, type V9LoadStatus,
   type V9PersistenceReceipt } from '../data/storageV9'
 import { isCompatibleAppDataV9 } from '../data/validators/v9'
@@ -23,6 +25,8 @@ export interface V9Host {
   update: (produce: (current: AppDataV9) => AppDataV9) => Promise<V9PersistenceReceipt>
   updateHighRisk?: (produce: (current: AppDataV9) => AppDataV9,
     operation: V9HighRiskOperation) => Promise<V9PersistenceReceipt>
+  /** Internal single-Event transaction; ordinary update cannot use this authorization. */
+  deleteResolvedEventInternal?: (authorization: EventV9DeleteAuthorization) => Promise<V9PersistenceReceipt>
   createConfirmedExportSnapshot: () => Promise<V9ConfirmedExportSnapshot>
   replaceDocumentFromValidatedImport: (input: {
     raw: string
@@ -52,6 +56,7 @@ export function useAppDataV9(): V9Host {
   const writableRef = useRef(false)
   const pendingRef = useRef(false)
   const generationRef = useRef(0)
+  const usedEventDeletionsRef = useRef(new WeakSet<object>())
 
   const revoke = useCallback((code: string, next: V9HostStatus = 'conflict') => {
     generationRef.current += 1
@@ -96,22 +101,22 @@ export function useAppDataV9(): V9Host {
     return () => window.removeEventListener('storage', handle)
   }, [revoke])
 
-  const update = useCallback(async (produce: (current: AppDataV9) => AppDataV9,
-    highRiskOperation?: V9HighRiskOperation) => {
+  const commit = useCallback(async (write: (current: AppDataV9, expected: {
+    raw: string; metadataRaw: string; revision: number }) => Promise<V9PersistenceReceipt>,
+    before: (current: AppDataV9) => void) => {
     const current = documentRef.current
     const expectedRaw = rawRef.current
     const expectedMetadataRaw = metadataRawRef.current
     if (!writableRef.current || pendingRef.current || !current || !expectedRaw || !expectedMetadataRaw) {
       throw new Error('v9-not-writable')
     }
-    const next = produce(current)
-    if (!isCompatibleAppDataV9(next)) throw new Error('invalid-v9-update')
+    before(current)
     pendingRef.current = true
     setPending(true)
     const generation = generationRef.current
     try {
-      const confirmed = await persistAppDataV9(localStorage, current, next,
-        { raw: expectedRaw, metadataRaw: expectedMetadataRaw, revision: revisionRef.current }, highRiskOperation)
+      const confirmed = await write(current,
+        { raw: expectedRaw, metadataRaw: expectedMetadataRaw, revision: revisionRef.current })
       if (generationRef.current !== generation) {
         revoke('external-storage-change')
         throw new Error('external-storage-change')
@@ -139,6 +144,25 @@ export function useAppDataV9(): V9Host {
       setPending(false)
     }
   }, [revoke])
+
+  const update = useCallback((produce: (current: AppDataV9) => AppDataV9,
+    highRiskOperation?: V9HighRiskOperation) => {
+    let next: AppDataV9
+    return commit((current, expected) => persistAppDataV9(localStorage, current, next, expected,
+      highRiskOperation), (current) => {
+      next = produce(current)
+      if (!isCompatibleAppDataV9(next)) throw new Error('invalid-v9-update')
+    })
+  }, [commit])
+
+  const deleteResolvedEventInternal = useCallback((authorization: EventV9DeleteAuthorization) =>
+    commit((current, expected) => persistAuthorizedEventDeletionV9(localStorage, current,
+      authorization, expected), (current) => {
+      if (usedEventDeletionsRef.current.has(authorization)) throw new Error('event-deletion-reused')
+      if (authorization?.originalRevision !== revisionRef.current) throw new Error('stale-snapshot')
+      prepareEventDeletionV9(current, authorization)
+      usedEventDeletionsRef.current.add(authorization)
+    }), [commit])
 
   const adoptExternal = useCallback(async () => {
     if (pendingRef.current) return false
@@ -233,7 +257,8 @@ export function useAppDataV9(): V9Host {
   }, [revoke])
 
   return { data, status, writable, pending, receipt, revision: revisionRef.current, errorCode,
-    update, updateHighRisk: (produce, operation) => update(produce, operation), adoptExternal,
+    update, updateHighRisk: (produce, operation) => update(produce, operation),
+    deleteResolvedEventInternal, adoptExternal,
     createConfirmedExportSnapshot, replaceDocumentFromValidatedImport,
     exportLocalJson: () => documentRef.current ? JSON.stringify(documentRef.current) : null,
     exportStoredJson: () => { try { return localStorage.getItem(APP_DATA_V9_KEY) } catch { return null } },

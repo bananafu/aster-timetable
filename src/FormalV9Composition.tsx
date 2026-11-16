@@ -3,6 +3,7 @@ import { Plus } from 'lucide-react'
 import { AddChoiceDialog, type AddChoiceFocus } from './components/AddChoiceDialog'
 import { FormalAcademicSettingsV9 } from './components/FormalAcademicSettingsV9'
 import { FormalV9DataManagement } from './components/FormalV9DataManagement'
+import { FormalEventManagerV9 } from './components/FormalEventManagerV9'
 import { LessonEditor } from './components/LessonEditor'
 import { OneOffLessonEditor } from './components/OneOffLessonEditor'
 import { CourseResourceManagerDialog } from './components/CourseResourceManager'
@@ -17,13 +18,14 @@ import type { ProjectLifecycleActions } from './formalV7ProjectTimetableActions'
 import type { FormalProjectTimetableV9Result, FormalProjectTimetableV9Selection } from './formalProjectTimetableV9'
 import { useFormalAcademicSettingsV9Adapter } from './hooks/useFormalAcademicSettingsV9Adapter'
 import { useFormalClassManagementV9Adapter } from './hooks/useFormalClassManagementV9Adapter'
+import { useFormalEventManagementV9Adapter } from './hooks/useFormalEventManagementV9Adapter'
 import { useFormalLessonManagementV9Adapter,
   type FormalLessonEditorV9Session,
   type FormalOneOffLessonEditorV9Session } from './hooks/useFormalLessonManagementV9Adapter'
 import { useFormalProjectTimetableV9Adapter } from './hooks/useFormalProjectTimetableV9Adapter'
 import { useFormalSubjectManagementV9Adapter } from './hooks/useFormalSubjectManagementV9Adapter'
 import type { StorageStatus } from './hooks/useLocalStorage'
-import { addDays, startOfWeek, toDateKey } from './lib/date'
+import { addDays, getTermWeekNumber, startOfWeek, toDateKey } from './lib/date'
 import type { LessonDragIntent } from './lib/lessonDrag'
 import { toScheduleDisplayDays, toScheduleDisplayEvents } from './lib/scheduleDisplay'
 import { resolveV9WeekResult, selectV9HeaderWeekPatternResult,
@@ -53,6 +55,7 @@ type SubjectPort = ReturnType<typeof useFormalSubjectManagementV9Adapter>
 type ClassPort = ReturnType<typeof useFormalClassManagementV9Adapter>
 type AcademicPort = ReturnType<typeof useFormalAcademicSettingsV9Adapter>
 type LessonPort = ReturnType<typeof useFormalLessonManagementV9Adapter>
+type EventPort = ReturnType<typeof useFormalEventManagementV9Adapter>
 type FormalWorkspaceSource = {
   kind: 'formal'
   management: Management
@@ -60,6 +63,7 @@ type FormalWorkspaceSource = {
   classPort: ClassPort
   academicPort: AcademicPort
   lessonPort: LessonPort
+  eventPort: EventPort
 }
 type PreviewWorkspaceSource = { kind: 'preview' }
 
@@ -89,8 +93,6 @@ function deletionMessage(snapshot: ProjectLifecycleViewData, actions: Actions, i
   const impact = actions.project.deletionImpact(id)
   return `永久刪除「${target?.name ?? ''}」？\n目前有 ${impact.timetables} 份教師課表、${impact.subjects} 個科目、${impact.classes} 個班級、${impact.recurringLessons} 筆固定課程、${impact.oneOffLessons} 筆單日課程、${impact.events} 筆事件及 ${impact.teachingProgress} 筆進度。\n僅能刪除無教學依賴的空白專案，不會級聯刪除其他資料。`
 }
-
-const V9_WORKSPACE_UNAVAILABLE = { events: '此功能尚未接入正式 V9 資料路徑。' } as const
 
 /** Formal V9 management tree mounted by the verified formal Runtime Gate. */
 export function FormalV9Composition() {
@@ -123,11 +125,12 @@ export function FormalV9Composition() {
   }, [selection.projectId, selection.timetableId])
   const academicPort = useFormalAcademicSettingsV9Adapter(port, managementScope, selectAcademicUnit)
   const lessonPort = useFormalLessonManagementV9Adapter(port, selection)
+  const eventPort = useFormalEventManagementV9Adapter(port, selection)
   if (!data) return null
   return <FormalV9Workspace data={data} selection={selection}
     onProjectChange={(id) => actions?.selectProject(id)}
     onTimetableChange={(id) => actions?.selectTimetable(id)}
-    source={{ kind: 'formal', management, subjectPort, classPort, academicPort, lessonPort }} />
+    source={{ kind: 'formal', management, subjectPort, classPort, academicPort, lessonPort, eventPort }} />
 }
 
 /** Shared V9 shell. Preview callers provide only memory data and selection callbacks. */
@@ -141,6 +144,7 @@ export function FormalV9Workspace({ data, selection, onProjectChange, onTimetabl
   const classPort = formal?.classPort ?? null
   const academicPort = formal?.academicPort ?? null
   const lessonPort = formal?.lessonPort ?? null
+  const eventPort = formal?.eventPort ?? null
   const project = data.projects.find((item) => item.id === selection.projectId)
   const timetables = data.timetables.filter((item) => item.projectId === project?.id)
   const timetable = timetables.find((item) => item.id === selection.timetableId)
@@ -148,7 +152,7 @@ export function FormalV9Workspace({ data, selection, onProjectChange, onTimetabl
     [data, project?.id])
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [sidebarCollapsed, setSidebarCollapsed] = useState(true)
-  const [weekStart, setWeekStart] = useState(() => startOfWeek(initialWeekStart ?? new Date()))
+  const [weekStart, setWeekStart] = useState(() => startOfWeek(initialWeekStart ?? new Date(), 0))
   const [activePage, setActivePage] = useState<WorkspacePage>('dashboard')
   const [headerUnitSelection, setHeaderUnitSelection] = useState<{
     projectId: string | null; timetableId: string | null; schoolId: string | null; teachingUnitId: string | null
@@ -158,6 +162,7 @@ export function FormalV9Workspace({ data, selection, onProjectChange, onTimetabl
   const [pendingTerm, setPendingTerm] = useState<PendingTerm | null>(null)
   const [tableDialog, setTableDialog] = useState<TimetableDialog | null>(null)
   const [addChoiceOpen, setAddChoiceOpen] = useState(false)
+  const [eventManagerOpen, setEventManagerOpen] = useState(false)
   const [addChoiceFocus, setAddChoiceFocus] = useState<AddChoiceFocus>(null)
   const [lessonEditor, setLessonEditor] = useState<FormalLessonEditorV9Session | null>(null)
   const [lessonDragIntent, setLessonDragIntent] = useState<LessonDragIntent | null>(null)
@@ -177,7 +182,8 @@ export function FormalV9Workspace({ data, selection, onProjectChange, onTimetabl
     || academicPort?.pending || lessonPort?.pending)
   const hostWritable = Boolean(host?.status === 'active' && host.writable)
   const writable = hostWritable && !pending
-  const modalOpen = Boolean(resource || lifecycle || tableDialog || addChoiceOpen || lessonEditor || oneOffEditor)
+  const modalOpen = Boolean(resource || lifecycle || tableDialog || addChoiceOpen || lessonEditor || oneOffEditor
+    || eventManagerOpen)
   const status: StorageStatus = source.kind === 'preview' ? 'conflict'
     : host?.status === 'conflict' ? 'conflict'
       : host?.status === 'write-error' ? 'write-error' : writable ? 'saved' : 'read-error'
@@ -198,9 +204,9 @@ export function FormalV9Workspace({ data, selection, onProjectChange, onTimetabl
     ? headerUnitSelection.schoolId : null
   const readScope = useMemo(() => ({ ...selection, teachingUnitId: headerTeachingUnitId }),
     [headerTeachingUnitId, selection])
-  const calendarDates = useMemo(() => Array.from({ length: 7 }, (_, index) => addDays(weekStart, index - 1)),
+  const calendarDates = useMemo(() => Array.from({ length: 7 }, (_, index) => addDays(weekStart, index)),
     [weekStart])
-  const weekDays = useMemo(() => Array.from({ length: 5 }, (_, index) => addDays(weekStart, index)), [weekStart])
+  const weekDays = useMemo(() => Array.from({ length: 5 }, (_, index) => addDays(weekStart, index + 1)), [weekStart])
   const weekResult = useMemo(() => data ? resolveV9WeekResult(data, readScope, calendarDates)
     : { status: 'invalid-document' as const, value: calendarDates.map((date) => ({ date, lessons: [] })) },
   [calendarDates, data, readScope])
@@ -217,12 +223,23 @@ export function FormalV9Workspace({ data, selection, onProjectChange, onTimetabl
     const patterns = new Set<'A' | 'B'>()
     for (const unit of visibleUnits) {
       const result = selectV9HeaderWeekPatternResult(data,
-        { ...selection, teachingUnitId: unit.id }, weekStart)
+        { ...selection, teachingUnitId: unit.id }, weekDays[0])
       if (result.status !== 'ready' || !result.value) return []
       patterns.add(result.value)
     }
     return (['A', 'B'] as const).filter((pattern) => patterns.has(pattern))
-  }, [data, headerSchoolId, headerTeachingUnitId, selection, timetable, units, weekDays, weekResult.status, weekStart])
+  }, [data, headerSchoolId, headerTeachingUnitId, selection, timetable, units, weekDays, weekResult.status])
+  const headerTermWeeks = useMemo(() => {
+    if (weekResult.status !== 'ready' || !timetable) return []
+    const weeks = new Set<number>()
+    for (const unit of units) {
+      if (headerSchoolId && unit.schoolId !== headerSchoolId) continue
+      if (headerTeachingUnitId && unit.id !== headerTeachingUnitId) continue
+      const number = getTermWeekNumber(weekStart, unit.startDate, unit.endDate)
+      if (number !== null) weeks.add(number)
+    }
+    return [...weeks].sort((left, right) => left - right)
+  }, [headerSchoolId, headerTeachingUnitId, timetable, units, weekResult.status, weekStart])
   const calendarReadStatus: V9ReadStatus = weekResult.status === 'ready' ? eventResult.status : weekResult.status
   const displayDays = useMemo(() => toScheduleDisplayDays(weekResult.value), [weekResult.value])
   const displayEvents = useMemo(() => toScheduleDisplayEvents(eventResult.value), [eventResult.value])
@@ -380,6 +397,7 @@ export function FormalV9Workspace({ data, selection, onProjectChange, onTimetabl
 
   return <div className={`app-shell ${sidebarCollapsed ? 'sidebar-is-collapsed' : ''}`}>
     <Sidebar activePage={activePage} onNavigate={(page) => {
+      if (page === 'events' && !modalOpen) { setEventManagerOpen(true); return }
       if (modalOpen || pending) return
       if (page === 'subjects' || page === 'classes') {
         clearFeedback(); setResource({ mode: page, source: 'workspace' })
@@ -394,13 +412,13 @@ export function FormalV9Workspace({ data, selection, onProjectChange, onTimetabl
       collapsed={sidebarCollapsed} onCollapsedChange={setSidebarCollapsed} storageStatus={status} storageLabel={storageLabel}
       projects={data.projects} activeProjectId={selection.projectId} projectSelectionDisabled={modalOpen || pending}
       onProjectChange={(id) => { if (modalOpen || pending) return; clearFeedback(); onProjectChange(id) }}
-      workspaceUnavailableReasons={V9_WORKSPACE_UNAVAILABLE}
       canManageResources={Boolean(project) && writable} resourceMode={resource?.mode ?? null}
       subjectCount={subjectPort?.view?.configuredSubjects.length ?? 0} classCount={classPort?.classes.length ?? 0}
       subjectManagerButtonRef={subjectTrigger} classManagerButtonRef={classTrigger} />
     <main className={`main-area ${sidebarCollapsed ? 'sidebar-is-collapsed' : ''}`}>
-      <Topbar weekStart={weekStart} onWeekChange={(offset) => setWeekStart(addDays(weekStart, offset))}
-        onToday={() => setWeekStart(startOfWeek(initialWeekStart ?? new Date()))}
+      <Topbar weekStart={weekStart} weekEndOffset={6}
+        onWeekChange={(offset) => setWeekStart((current) => addDays(current, offset))}
+        onToday={() => setWeekStart(startOfWeek(new Date(), 0))}
         onMenu={() => setSidebarOpen(true)} readOnly={!hostWritable}
         addActions={source.kind === 'preview' ? [] : [{ id: 'project', label: '新增專案', onSelect: () => openLifecycle('blank'), disabled: modalOpen || pending },
           { id: 'timetable', label: '新增空白課表', onSelect: () => openTimetable('create'),
@@ -413,8 +431,11 @@ export function FormalV9Workspace({ data, selection, onProjectChange, onTimetabl
               canManage={hostWritable} selectionDisabled={modalOpen || pending} notice={tableNotice}
               onSelect={(id) => { if (modalOpen || pending) return; clearFeedback(); onTimetableChange(id) }}
               onEdit={() => openTimetable('edit')} />}
-            {activePage === 'timetable' && headerPatterns.length > 0
-              && <div className="week-pill">{headerPatterns.map((pattern) => <strong key={pattern}>{pattern} 週</strong>)}</div>}
+            {activePage === 'timetable' && (headerPatterns.length > 0 || headerTermWeeks.length > 0)
+              && <div className="week-pill">
+                {headerPatterns.map((pattern) => <strong key={pattern}>{pattern} 週</strong>)}
+                {headerTermWeeks.map((number) => <b key={number}>第 {number} 週</b>)}
+              </div>}
           </div>
         </section>
         {activePage === 'dashboard' && <section className="panel overview-panel">
@@ -433,7 +454,7 @@ export function FormalV9Workspace({ data, selection, onProjectChange, onTimetabl
               onClick={openAddChoice} disabled={!canOpenAddChoice}><Plus size={16} />新增課程</button>}</div>
           <MultiSchoolSchedule key={timetable?.id ?? project.id} mode="resolved" weekDays={weekDays}
             projectId={project.id} timetableId={timetable?.id ?? ''}
-            readStatus={weekResult.status} days={displayDays} schools={displaySchools}
+            readStatus={calendarReadStatus} days={displayDays} events={displayEvents} schools={displaySchools}
             teachingUnits={displayUnits} onHeaderTeachingUnitChange={selectHeaderUnit}
             onLessonClick={source.kind === 'formal' && writable
               ? (id, date, overrideId) => openLesson(id, date, overrideId ?? null) : undefined}
@@ -443,6 +464,9 @@ export function FormalV9Workspace({ data, selection, onProjectChange, onTimetabl
         </section>}
         </div> : null)}
     </main>
+    {eventManagerOpen && <FormalEventManagerV9 data={data} selection={selection}
+      revision={host?.revision ?? 0} events={eventResult.value} port={eventPort}
+      onClose={() => setEventManagerOpen(false)} />}
     {lifecycle && academicPort && <ProjectLifecycleView {...lifecycle} pending={pending} readOnly={!writable} protectDrafts
       onClose={closeLifecycle} renderAcademicSettings={(page) =>
         <FormalAcademicSettingsV9 port={academicPort} page={page} />}

@@ -132,7 +132,7 @@ describe('V9 verified export and dedicated JSON replacement persistence', () => 
   })
 
   it.each(['document-write', 'document-readback', 'metadata-readback'] as const)(
-    'issues no receipt after %s failure', async (mode) => {
+    'reconciles %s against exact persisted evidence', async (mode) => {
       const fixture = await ready()
       const baseline = fixture.expected()
       const candidate = createEmptyProjectV9(createEmptyAppDataV9(), { name: mode }, 'candidate')
@@ -163,16 +163,21 @@ describe('V9 verified export and dedicated JSON replacement persistence', () => 
         }
         return realRead(key)
       })
-      await expect(replaceAppDataV9FromValidatedImport(fixture.storage, fixture.current,
-        raw, await fingerprintV7Raw(raw), baseline)).rejects.toMatchObject({
-        code: mode === 'document-write' ? 'write-failure' : 'readback-failure',
-      })
+      const operation = replaceAppDataV9FromValidatedImport(fixture.storage, fixture.current,
+        raw, await fingerprintV7Raw(raw), baseline)
+      if (mode === 'metadata-readback') {
+        await expect(operation).resolves.toMatchObject({ raw, revision: baseline.revision + 1 })
+      } else {
+        await expect(operation).rejects.toMatchObject({
+          code: mode === 'document-write' ? 'write-failure' : 'readback-failure',
+        })
+      }
       expect([...fixture.storage.values.keys()].some((key) => key.startsWith(V9_AUTO_BACKUP_PREFIX)))
         .toBe(true)
     },
   )
 
-  it('leaves exact export-only Recovery evidence when document write succeeds but metadata write fails', async () => {
+  it('restores the exact original document when metadata write fails', async () => {
     const fixture = await ready()
     const baseline = fixture.expected()
     const candidate = createEmptyProjectV9(createEmptyAppDataV9(), { name: '部分寫入' }, 'partial')
@@ -186,16 +191,15 @@ describe('V9 verified export and dedicated JSON replacement persistence', () => 
     })
     await expect(replaceAppDataV9FromValidatedImport(fixture.storage, fixture.current,
       raw, await fingerprintV7Raw(raw), baseline)).rejects.toMatchObject({ code: 'write-failure' })
-    expect(fixture.storage.getItem(APP_DATA_V9_KEY)).toBe(raw)
+    expect(fixture.storage.getItem(APP_DATA_V9_KEY)).toBe(baseline.raw)
     expect(fixture.storage.getItem(V9_ACTIVATION_KEY)).toBe(baseline.metadataRaw)
-    expect(await inspectFormalRuntime(fixture.storage)).toEqual({ runtime: 'blocked-v9',
-      v9Status: 'invalid-evidence' })
+    expect(await inspectFormalRuntime(fixture.storage)).toEqual({ runtime: 'v9', v9Status: 'active' })
     const recovery = await inspectFormalV9Recovery(fixture.storage)
     expect(recovery.kind).toBe('export-only')
     expect(recovery.capabilities).toEqual({ activate: false, resume: false, resumeOrphan: false,
       export: true })
     const port = createFormalV9RecoveryExportPort(recovery)
-    expect(port.readExact(APP_DATA_V9_KEY)).toBe(raw)
+    expect(port.readExact(APP_DATA_V9_KEY)).toBe(baseline.raw)
     expect(port.readExact(V9_ACTIVATION_KEY)).toBe(baseline.metadataRaw)
     const backup = port.entries.find(({ key }) => key.startsWith(V9_AUTO_BACKUP_PREFIX))
     expect(backup?.role).toBe('v9-backup')

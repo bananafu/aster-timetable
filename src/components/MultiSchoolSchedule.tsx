@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useState, type CSSProperties, type DragEvent } from 'react'
 import { AlertTriangle, MapPin } from 'lucide-react'
+import { EventItem } from './OverviewCalendar'
 import { addDays, dayNames, formatShortDate, toDateKey } from '../lib/date'
+import { useLocalTodayKey } from '../hooks/useLocalTodayKey'
 import { createLessonDragIntent, type LessonDragIntent } from '../lib/lessonDrag'
 import { isActualTeachingOccurrence, scheduleReadStatusMessage, type ScheduleDisplayDay,
   type ScheduleDisplayOccurrence, type ScheduleDisplaySchool,
-  type ScheduleDisplayTeachingUnit } from '../lib/scheduleDisplay'
+  type ScheduleDisplayTeachingUnit, type ScheduleDisplayEvent } from '../lib/scheduleDisplay'
 import { resolveProjectWeek, type ResolvedScheduleOccurrence } from '../lib/scheduleV4'
 import type { V9ReadStatus } from '../lib/scheduleV9'
 import type { AppDataV4, TeachingUnit } from '../types'
@@ -36,6 +38,7 @@ interface ResolvedProps {
   weekDays: Date[]
   readStatus: V9ReadStatus
   days: readonly ScheduleDisplayDay[]
+  events?: readonly ScheduleDisplayEvent[]
   schools: readonly ScheduleDisplaySchool[]
   teachingUnits: readonly ScheduleDisplayTeachingUnit[]
   onHeaderTeachingUnitChange?: (teachingUnitId: string | null, schoolId: string | null) => void
@@ -103,8 +106,10 @@ function legacyOccurrence(lesson: ResolvedScheduleOccurrence): ScheduleDisplayOc
 
 export function MultiSchoolSchedule(props: Props) {
   const resolved = props.mode === 'resolved'
+  const todayKey = useLocalTodayKey(resolved)
   const legacyData = resolved ? null : props.data
   const resolvedDays = resolved ? props.days : null
+  const resolvedEvents = resolved ? props.events ?? [] : []
   const resolvedSchools = resolved ? props.schools : null
   const resolvedUnits = resolved ? props.teachingUnits : null
   const weekDays = props.weekDays
@@ -200,7 +205,6 @@ export function MultiSchoolSchedule(props: Props) {
   if (message) return <div className="cross-school-empty">{message}</div>
   if (!resolved && !projectId) return <div className="cross-school-empty">目前沒有可顯示的課表專案。</div>
   if (!resolved && legacyData!.schemaVersion >= 6 && !timetableId) return <div className="cross-school-empty">請先選擇教師課表。</div>
-
   return <div className="multi-schedule">
     <div className="multi-schedule-toolbar">
       <div className="view-switch" role="tablist" aria-label="課表範圍">
@@ -222,11 +226,13 @@ export function MultiSchoolSchedule(props: Props) {
 
     <div className="multi-schedule-scroll">
       <div className={`multi-week-grid ${showWeekend ? 'seven-days' : ''}`}>
-        {schedule.map(({ date, lessons }, dayIndex) => <section className="multi-day-column" key={date.toISOString()} aria-label={`${toDateKey(date)} 課表`}>
+        {schedule.map(({ date, lessons }, dayIndex) => <section className="multi-day-column" key={date.toISOString()}
+          aria-label={`${toDateKey(date)} 課表`}
+          aria-current={resolved && toDateKey(date) === todayKey ? 'date' : undefined}>
           <header><span>{showWeekend ? weekDayLabels[dayIndex] : dayNames[dayIndex]}</span><strong>{formatShortDate(date)}</strong></header>
           <div className="multi-day-lessons">
             {draggedLesson?.legacy && draggedUnit && legacyData && <div className="lesson-drop-targets" aria-label={`${toDateKey(date)} 可放置節次`}>{[...draggedUnit.periods].sort((left, right) => left.order - right.order).map((period) => { const result = createLessonDragIntent(legacyData, draggedLesson.legacy!, { date: toDateKey(date), startTime: period.startTime, endTime: period.endTime, timetableId }); return <div key={period.id} className={`lesson-drop-target ${result.valid ? 'valid' : 'invalid'} ${result.valid && result.intent.conflictLessonIds.length ? 'occupied' : ''}`} onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); dropLesson(toDateKey(date), period.startTime, period.endTime) }}><strong>{period.label}</strong><span>{period.startTime}–{period.endTime}</span><em>{result.valid ? result.intent.conflictLessonIds.length ? '已有課程' : '放置於此' : '不可放置'}</em></div> })}</div>}
-            {lessons.length === 0
+            {lessons.length === 0 && !resolvedEvents.some((event) => event.date === toDateKey(date))
               ? <p className="cross-school-empty">無有效課程</p>
               : lessons.map(({ lesson, legacy }, index) => <LessonCard key={lesson.key} lesson={lesson}
                 previous={lessons[index - 1]?.lesson} readOnly={resolved && !onLessonClick}
@@ -239,6 +245,9 @@ export function MultiSchoolSchedule(props: Props) {
                 onDragOver={lesson.kind === 'recurring' && draggedLesson ? (event) => event.preventDefault() : undefined}
                 onDrop={lesson.kind === 'recurring' ? (event) => { event.preventDefault(); dropLesson(lesson.date,
                   lesson.startTime, lesson.endTime, lesson) } : undefined} />)}
+            {resolvedEvents.filter((event) => event.date === toDateKey(date))
+              .sort((left, right) => left.startTime.localeCompare(right.startTime))
+              .map((event) => <EventItem key={event.id} event={event} />)}
           </div>
         </section>)}
       </div>

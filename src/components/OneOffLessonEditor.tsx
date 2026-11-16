@@ -6,9 +6,8 @@ import type { AppDataV7, AppDataV8 } from '../types'
 import type { ResolvedScheduleOccurrence } from '../lib/scheduleV4'
 import type { V9ReadOccurrence } from '../lib/scheduleV9'
 import { Modal } from './Modal'
+import { FiveMinuteTimeField } from './FiveMinuteTimeField'
 
-const hours = Array.from({ length: 24 }, (_, value) => String(value).padStart(2, '0'))
-const minutes = Array.from({ length: 12 }, (_, value) => String(value * 5).padStart(2, '0'))
 const purposeLabels = { extra: '單日新增', 'make-up': '補課', substitute: '代課' } as const
 
 export interface OneOffSaveRequest {
@@ -208,8 +207,12 @@ export function OneOffLessonEditor({ data, projectId, timetableId, oneOffLessonI
       {timeMode === 'period' ? <label>節次<select value={periodId} disabled={locked || !unit} onChange={(event) => change(() => setPeriodId(event.target.value))}>
         <option value="">請選擇節次</option>{periods.map((item) => <option key={item.id} value={item.id}>{item.label}・{item.startTime}–{item.endTime}</option>)}
       </select></label> : <div className="full one-off-time-grid">
-        <fieldset disabled={locked}><legend>開始時間</legend><label>開始小時<select value={startHour} onChange={(event) => change(() => setStartHour(event.target.value))}>{hours.map((value) => <option key={value}>{value}</option>)}</select></label><label>開始分鐘<select value={startMinute} onChange={(event) => change(() => setStartMinute(event.target.value))}>{minutes.map((value) => <option key={value}>{value}</option>)}</select></label></fieldset>
-        <fieldset disabled={locked}><legend>結束時間</legend><label>結束小時<select value={endHour} onChange={(event) => change(() => setEndHour(event.target.value))}>{hours.map((value) => <option key={value}>{value}</option>)}</select></label><label>結束分鐘<select value={endMinute} onChange={(event) => change(() => setEndMinute(event.target.value))}>{minutes.map((value) => <option key={value}>{value}</option>)}</select></label></fieldset>
+        <FiveMinuteTimeField label="開始" hour={startHour} minute={startMinute} disabled={locked}
+          onHourChange={(value) => change(() => setStartHour(value))}
+          onMinuteChange={(value) => change(() => setStartMinute(value))} />
+        <FiveMinuteTimeField label="結束" hour={endHour} minute={endMinute} disabled={locked}
+          onHourChange={(value) => change(() => setEndHour(value))}
+          onMinuteChange={(value) => change(() => setEndMinute(value))} />
       </div>}
       <label className="full">教室（選填）<input value={room} disabled={locked} onChange={(event) => change(() => setRoom(event.target.value))} /></label>
       {unit && date && (date < unit.startDate || date > unit.endDate) && <p className="full one-off-error" role="alert">日期須位於此學制的學期範圍：{unit.startDate}–{unit.endDate}。</p>}

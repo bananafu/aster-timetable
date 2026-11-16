@@ -11,7 +11,7 @@ const uid = () => crypto.randomUUID?.() ?? 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx
 type Draft = Omit<EventV9Draft, 'type'>
 type Controller = ReturnType<typeof createFormalEventManagementV9Controller>
 
-/** Data-only adapter; no Event UI is mounted in R5-B1. */
+/** Data-only adapter; Event deletion confirmation remains a later UI decision. */
 export function useFormalEventManagementV9Adapter(host: FormalV9HostPort,
   selection: EventV9Scope, createId: () => string = uid) {
   const hostRef = useRef(host)
@@ -45,5 +45,9 @@ export function useFormalEventManagementV9Adapter(host: FormalV9HostPort,
       (controller) => controller.updateMeeting(eventId, draft)),
     updateActivity: (eventId: string, draft: Draft) => submit(captured,
       (controller) => controller.updateActivity(eventId, draft)),
+    deleteMeeting: (eventId: string) => submit(captured,
+      (controller) => controller.deleteMeeting(eventId)),
+    deleteActivity: (eventId: string) => submit(captured,
+      (controller) => controller.deleteActivity(eventId)),
   }
 }

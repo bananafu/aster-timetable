@@ -12,6 +12,7 @@ export type TopbarAddAction = {
 
 interface TopbarProps {
   weekStart: Date
+  weekEndOffset?: number
   onWeekChange: (offset: number) => void
   onToday: () => void
   addActions: TopbarAddAction[]
@@ -20,7 +21,8 @@ interface TopbarProps {
   trailing?: ReactNode
 }
 
-export function Topbar({ weekStart, onWeekChange, onToday, addActions, onMenu, readOnly = false, trailing }: TopbarProps) {
+export function Topbar({ weekStart, weekEndOffset = 4, onWeekChange, onToday, addActions, onMenu,
+  readOnly = false, trailing }: TopbarProps) {
   const [open, setOpen] = useState(false)
   const menuRef = useRef<HTMLDivElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
@@ -43,7 +45,7 @@ export function Topbar({ weekStart, onWeekChange, onToday, addActions, onMenu, r
           <button onClick={() => onWeekChange(-7)} aria-label="上一週"><ChevronLeft size={18} /></button>
           <button onClick={() => onWeekChange(7)} aria-label="下一週"><ChevronRight size={18} /></button>
         </div>
-        <strong>{formatWeekRange(weekStart)}</strong>
+        <strong>{formatWeekRange(weekStart, weekEndOffset)}</strong>
       </div>
       <div className="topbar-actions">
         {trailing}

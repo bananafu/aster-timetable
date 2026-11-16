@@ -1,5 +1,6 @@
 import {
   createFormalV9BrowserFixture,
+  dateKeyAtStartOfBrowserWeek,
   expect,
   initializeFormalV9ThroughProductionEntry,
   proveBrowserContextIsolation,
@@ -11,12 +12,7 @@ test('Formal V9 week pill follows the visible units and recurring lesson after r
   async ({ browser, formalPage: page }) => {
     await proveBrowserContextIsolation(browser, page)
     await initializeFormalV9ThroughProductionEntry(page)
-    const monday = await page.evaluate(() => {
-      const date = new Date()
-      date.setDate(date.getDate() - ((date.getDay() + 6) % 7))
-      const part = (value: number) => String(value).padStart(2, '0')
-      return `${date.getFullYear()}-${part(date.getMonth() + 1)}-${part(date.getDate())}`
-    })
+    const monday = dateKeyAtStartOfBrowserWeek(0)
     const fixture = await createFormalV9BrowserFixture(page, { anchorDate: monday, anchorPattern: 'A' })
     expect(fixture).toMatchObject({ validDocument: true, writeEvidenceValid: true,
       runtime: 'v9', v9Status: 'active' })
@@ -66,4 +62,27 @@ test('Formal V9 week pill follows the visible units and recurring lesson after r
     await page.getByRole('button', { name: '下一週' }).click()
     await expect(labels).toHaveText(['A 週', 'B 週'])
     await expect(page.getByRole('button', { name: /編輯 Browser Smoke 數學・Browser Smoke 101/ })).toHaveCount(0)
+  })
+
+test('Formal V9 semester week uses the opening date and survives navigation and reload',
+  async ({ browser, formalPage: page }) => {
+    await page.clock.setFixedTime(new Date('2026-11-18T12:00:00Z'))
+    await proveBrowserContextIsolation(browser, page)
+    await initializeFormalV9ThroughProductionEntry(page)
+    await createFormalV9BrowserFixture(page, {
+      startDate: '2026-11-17', endDate: '2027-01-31',
+      anchorDate: '2026-11-16', anchorPattern: 'A',
+    })
+    await reloadFormalV9(page)
+    await page.getByRole('button', { name: '我的課表' }).click()
+    await expect(page.locator('.week-pill b')).toHaveText(['第 1 週'])
+    await expect(page.locator('.week-pill strong')).toHaveCount(0)
+    await page.getByRole('button', { name: '下一週' }).click()
+    await expect(page.locator('.week-pill b')).toHaveText(['第 2 週'])
+    await expect(page.locator('.week-pill strong')).toHaveText(['B 週'])
+    await page.getByRole('button', { name: '上一週' }).click()
+    await expect(page.locator('.week-pill b')).toHaveText(['第 1 週'])
+    await reloadFormalV9(page)
+    await page.getByRole('button', { name: '我的課表' }).click()
+    await expect(page.locator('.week-pill b')).toHaveText(['第 1 週'])
   })

@@ -1,6 +1,7 @@
 import type { ResolvedCalendarEventV8 } from '../types'
 import type { AppDataV9 } from '../types/v9'
-import { isCompatibleAppDataV9, isSafeAppDataV9Update } from './validators/v9'
+import { isCompatibleAppDataV9, isExactAppDataV9EventDeletion,
+  isSafeAppDataV9Update } from './validators/v9'
 
 export type EventV9Scope = { projectId: string | null; timetableId: string | null }
 export type EventV9Draft = Pick<ResolvedCalendarEventV8,
@@ -9,6 +10,17 @@ export type EventV9Draft = Pick<ResolvedCalendarEventV8,
 
 export type EventV9ErrorCode = 'invalid-document' | 'invalid-scope' | 'not-found'
   | 'invalid-date' | 'invalid-draft' | 'id-collision' | 'already-changed' | 'unsafe-update'
+  | 'invalid-authorization' | 'referenced-warning'
+export type EventV9DeleteAuthorization = Readonly<{
+  eventId: string
+  eventType: 'meeting' | 'activity'
+  projectId: string
+  timetableId: string
+  teachingUnitId: string
+  originalRevision: number
+  originalEventRaw: string
+  ownershipStatus: 'resolved'
+}>
 export class EventV9Error extends Error {
   constructor(readonly code: EventV9ErrorCode, message: string) {
     super(message); this.name = 'EventV9Error'
@@ -104,4 +116,42 @@ export function updateEventV9(data: AppDataV9, selected: EventV9Scope,
     location: draft.location, notes: draft.notes }
   if (JSON.stringify(updated) === JSON.stringify(original)) fail('already-changed', 'Event has no changes.')
   return safe(data, { ...data, events: data.events.map((item) => item.id === eventId ? updated : item) })
+}
+
+/** Builds only the identified single-Event candidate; ordinary Host updates still reject it. */
+export function prepareEventDeletionV9(data: AppDataV9,
+  authorization: EventV9DeleteAuthorization): AppDataV9 {
+  if (!authorization || typeof authorization !== 'object'
+    || typeof authorization.eventId !== 'string' || !authorization.eventId.trim()
+    || authorization.eventId !== authorization.eventId.trim()
+    || !Number.isSafeInteger(authorization.originalRevision) || authorization.originalRevision < 0
+    || !['meeting', 'activity'].includes(authorization.eventType)
+    || authorization.ownershipStatus !== 'resolved') {
+    fail('invalid-authorization', 'Event deletion requires one exact resolved Event identity.')
+  }
+  scope(data, { projectId: authorization.projectId, timetableId: authorization.timetableId })
+  const original = data.events.find((item) => item.id === authorization.eventId)
+  if (!original) return fail('not-found', 'Event does not exist.')
+  if (original.ownershipStatus !== 'resolved' || original.type !== authorization.eventType
+    || original.projectId !== authorization.projectId
+    || original.timetableId !== authorization.timetableId
+    || original.teachingUnitId !== authorization.teachingUnitId
+    || JSON.stringify(original) !== authorization.originalEventRaw) {
+    fail('invalid-authorization', 'Event identity or ownership changed.')
+  }
+  const unit = data.teachingUnits.find((item) => item.id === original.teachingUnitId
+    && item.projectId === original.projectId
+    && data.schools.some((school) => school.id === item.schoolId && school.projectId === original.projectId))
+  if (!unit || original.date < unit.startDate || original.date > unit.endDate) {
+    fail('invalid-scope', 'Event TeachingUnit ownership is invalid.')
+  }
+  // An entityId match is ambiguous even if a legacy warning has another entityType.
+  if (data.migrationWarnings.some((warning) => warning.entityId === original.id)) {
+    fail('referenced-warning', 'Event has migration evidence that must be resolved separately.')
+  }
+  const next = { ...data, events: data.events.filter((item) => item.id !== original.id) }
+  if (!isExactAppDataV9EventDeletion(data, next, original.id)) {
+    fail('unsafe-update', 'Event deletion failed the exact V9 difference check.')
+  }
+  return next
 }

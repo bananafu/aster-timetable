@@ -271,6 +271,18 @@ export function isSafeAppDataV9Update(current: AppDataV9, next: AppDataV9): bool
   return isSafeAppDataV8Update(asV8ValidationProjection(current), asV8ValidationProjection(next))
 }
 
+/** Narrow persistence guard: the only difference is one identified Event disappearing. */
+export function isExactAppDataV9EventDeletion(current: AppDataV9, next: AppDataV9,
+  eventId: string): boolean {
+  if (!isCompatibleAppDataV9(current) || !isCompatibleAppDataV9(next)
+    || typeof eventId !== 'string' || !eventId.trim()) return false
+  const original = current.events.find((event) => event.id === eventId)
+  if (!original || original.ownershipStatus !== 'resolved') return false
+  const remaining = current.events.filter((event) => event.id !== eventId)
+  return remaining.length === current.events.length - 1
+    && JSON.stringify(next) === JSON.stringify({ ...current, events: remaining })
+}
+
 function validSubject(value: unknown): value is SubjectV9 {
   return record(value) && Object.keys(value).every((key) => subjectKeys.has(key))
     && named(value.id) && named(value.projectId) && named(value.timetableId)

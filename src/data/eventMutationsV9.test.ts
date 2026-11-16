@@ -1,9 +1,15 @@
 import { describe, expect, it, vi } from 'vitest'
 import { createEmptyAppDataV8 } from './storageV8'
-import { createBlankProjectV9, createTeacherTimetableV9 } from './teacherSubjectsV9'
-import { createEventV9, updateEventV9, type EventV9Draft,
-  type EventV9Scope } from './eventMutationsV9'
-import { isCompatibleAppDataV9 } from './validators/v9'
+import { createBlankProjectV9, createTeacherSubjectV9, createTeacherTimetableV9,
+  configureTeacherSubjectV9 } from './teacherSubjectsV9'
+import { createClassV9 } from './managementV9'
+import { createRecurringLessonV9 } from './lessonMutationsV9'
+import { createEventV9, prepareEventDeletionV9, updateEventV9, type EventV9Draft,
+  type EventV9DeleteAuthorization, type EventV9Scope } from './eventMutationsV9'
+import { fingerprintV7Raw } from './activationV8'
+import { V9_AUTO_BACKUP_PREFIX } from './storageV9'
+import { isCompatibleAppDataV9, isExactAppDataV9EventDeletion,
+  isSafeAppDataV9Update } from './validators/v9'
 import { selectV9ResolvedEvents } from '../lib/scheduleV9'
 import { createFormalEventManagementV9Controller } from '../formalEventManagementV9'
 import type { FormalV9HostPort } from '../formalRuntime'
@@ -37,6 +43,80 @@ const code = (operation: () => unknown) => {
 }
 
 describe('Formal V9 one-day Event domain', () => {
+  it.each(['meeting', 'activity'] as const)('prepares only the authorized %s disappearance', (type) => {
+    const f = fixture()
+    const owned = createEventV9(f.data, f.scope, draft(f.unitA.id, { type }), 'target')
+    const withOther = createEventV9(owned, { projectId: f.projectB, timetableId: 'teacher-c' },
+      draft(f.unitB.id, { title: '其他專案' }), 'other')
+    const authorization = { eventId: 'target', eventType: type, projectId: f.projectA,
+      timetableId: 'teacher-a', teachingUnitId: f.unitA.id, originalRevision: 7,
+      originalEventRaw: JSON.stringify(withOther.events[0]), ownershipStatus: 'resolved' as const }
+    const deleted = prepareEventDeletionV9(withOther, authorization)
+    expect(deleted.events).toEqual([withOther.events[1]])
+    expect(deleted.recurringLessons).toEqual(withOther.recurringLessons)
+    expect(deleted.oneOffLessons).toEqual(withOther.oneOffLessons)
+    expect(deleted.projects).toEqual(withOther.projects)
+    expect(deleted.timetables).toEqual(withOther.timetables)
+    expect(isCompatibleAppDataV9(deleted)).toBe(true)
+    expect(isExactAppDataV9EventDeletion(withOther, deleted, 'target')).toBe(true)
+    expect(isSafeAppDataV9Update(withOther, deleted)).toBe(false)
+    expect(isExactAppDataV9EventDeletion(withOther,
+      { ...deleted, events: [] }, 'target')).toBe(false)
+    expect(isExactAppDataV9EventDeletion(withOther,
+      { ...deleted, projects: deleted.projects.map((item) => ({ ...item, name: 'changed' })) },
+      'target')).toBe(false)
+    expect(code(() => prepareEventDeletionV9(withOther,
+      { ...authorization, eventId: 'other' }))).toBe('invalid-authorization')
+  })
+
+  it('rejects changed identity, foreign ownership, unresolved Event and migration evidence', () => {
+    const f = fixture()
+    const owned = createEventV9(f.data, f.scope, draft(f.unitA.id), 'target')
+    const base = { eventId: 'target', eventType: 'meeting' as const, projectId: f.projectA,
+      timetableId: 'teacher-a', teachingUnitId: f.unitA.id, originalRevision: 3,
+      originalEventRaw: JSON.stringify(owned.events[0]), ownershipStatus: 'resolved' as const }
+    for (const changed of [
+      { eventId: '' }, { eventId: 'missing' }, { eventType: 'activity' as const },
+      { projectId: f.projectB }, { timetableId: 'teacher-b' }, { teachingUnitId: f.unitB.id },
+      { originalEventRaw: '{}' },
+    ]) expect(code(() => prepareEventDeletionV9(owned, { ...base, ...changed }))).not.toBe('no-error')
+    const unresolved = { ...owned, events: [{ ...owned.events[0], ownershipStatus: 'unresolved' as const,
+      timetableId: undefined, ownershipIssue: { reason: 'missing-timetable' as const,
+        candidateTimetableIds: [] } }] } as AppDataV9
+    expect(code(() => prepareEventDeletionV9(unresolved, base))).not.toBe('no-error')
+    const withWarning = { ...owned, migrationWarnings: [{ id: 'warning', entityType: 'event' as const,
+      entityId: 'target', message: 'historical evidence' }] }
+    expect(code(() => prepareEventDeletionV9(withWarning, base))).toBe('referenced-warning')
+    const ambiguous = { ...owned, migrationWarnings: [{ id: 'warning', entityType: 'lesson' as const,
+      entityId: 'target', message: 'ambiguous evidence' }] }
+    expect(code(() => prepareEventDeletionV9(ambiguous, base))).toBe('referenced-warning')
+    const unrelated = { ...owned, migrationWarnings: [{ id: 'warning', entityType: 'event' as const,
+      entityId: 'other', message: 'other evidence' }] }
+    expect(prepareEventDeletionV9(unrelated,
+      { ...base, originalEventRaw: JSON.stringify(unrelated.events[0]) }).migrationWarnings)
+      .toEqual(unrelated.migrationWarnings)
+  })
+
+  it('rejects a Lesson change attached to the one-Event candidate', () => {
+    const f = fixture()
+    let data = createTeacherSubjectV9(f.data, f.projectA, 'teacher-a', {
+      name: '數學', shortName: '數', color: '#223344',
+      applicableSchoolLevels: [f.unitA.schoolLevel] }, 'subject')
+    data = createClassV9(data, f.projectA, { teachingUnitId: f.unitA.id, name: '一甲' }, 'class')
+    data = configureTeacherSubjectV9(data, f.projectA, 'teacher-a', f.unitA.id, 'subject', 'relation')
+    const lessonScope = { projectId: f.projectA, timetableId: 'teacher-a', teachingUnitId: f.unitA.id }
+    data = createRecurringLessonV9(data, lessonScope, { ...lessonScope, subjectId: 'subject',
+      classId: 'class', day: 1, periodId: f.unitA.periods[0].id, weekPattern: 'every' }, 'lesson')
+    data = createEventV9(data, f.scope, draft(f.unitA.id), 'target')
+    const authorization = { eventId: 'target', eventType: 'meeting' as const,
+      projectId: f.projectA, timetableId: 'teacher-a', teachingUnitId: f.unitA.id,
+      originalRevision: 4, originalEventRaw: JSON.stringify(data.events[0]),
+      ownershipStatus: 'resolved' as const }
+    const candidate = prepareEventDeletionV9(data, authorization)
+    expect(candidate.recurringLessons).toEqual(data.recurringLessons)
+    expect(isExactAppDataV9EventDeletion(data, { ...candidate, recurringLessons: [] }, 'target'))
+      .toBe(false)
+  })
   it('creates resolved Meeting and Activity without changing other owners or the schema', () => {
     const f = fixture()
     const meeting = createEventV9(f.data, f.scope, draft(f.unitA.id), 'meeting-a')
@@ -154,11 +234,28 @@ function hostFixture(initial: AppDataV9) {
     document = next; revision += 1
     return { raw: JSON.stringify(next), revision, attemptId: `event-${revision}` }
   })
+  const deleteResolvedEventInternal = vi.fn(async (authorization: EventV9DeleteAuthorization) => {
+    const before = document
+    const beforeRevision = revision
+    const next = prepareEventDeletionV9(before, authorization)
+    if (hold) await hold
+    if (reject) throw new Error('persistence-rejected')
+    if (document !== before || revision !== beforeRevision) throw new Error('stale-snapshot')
+    if (wrongReceipt) return { raw: JSON.stringify(next), revision: revision + 2, attemptId: 'bad' }
+    document = next; revision += 1
+    const raw = JSON.stringify(before)
+    const mutationAttemptId = '00000000-0000-4000-8000-000000000001'
+    return { raw: JSON.stringify(next), revision, attemptId: `event-${revision}`,
+      mutationAttemptId, preMutationBackup: { key: `${V9_AUTO_BACKUP_PREFIX}${mutationAttemptId}`,
+        mutationAttemptId, operation: 'delete-event' as const, revision: beforeRevision,
+        digest: await fingerprintV7Raw(raw), rawDocument: raw } }
+  })
   const host = { get document() { return document }, status: 'active' as const,
     get writable() { return writable }, get pending() { return pending },
     receipt: null, get revision() { return revision }, errorCode: null, update,
+    deleteResolvedEventInternal,
   } satisfies FormalV9HostPort
-  return { host, update, document: () => document, revision: () => revision,
+  return { host, update, deleteResolvedEventInternal, document: () => document, revision: () => revision,
     replace(next: AppDataV9) { document = next; revision += 1 },
     revoke() { writable = false }, busy() { pending = true },
     reject() { reject = true }, mismatch() { wrongReceipt = true },
@@ -243,5 +340,156 @@ describe('Formal V9 Event controller', () => {
       .rejects.toMatchObject({ code: 'invalid-date' })
     expect(state.document()).toBe(f.data)
     expect(state.revision()).toBe(0)
+  })
+})
+
+function deletionFixture() {
+  const f = fixture()
+  let data = createEventV9(f.data, f.scope, draft(f.unitA.id), 'meeting')
+  data = createEventV9(data, f.scope, draft(f.unitA.id, { type: 'activity' }), 'activity')
+  data = createEventV9(data, { projectId: f.projectA, timetableId: 'teacher-b' },
+    draft(f.unitA.id), 'other-teacher')
+  data = createEventV9(data, { projectId: f.projectB, timetableId: 'teacher-c' },
+    draft(f.unitB.id), 'other-project')
+  return { ...f, data }
+}
+
+describe('Formal V9 protected Event deletion controller', () => {
+  it.each([['meeting', 'deleteMeeting'], ['activity', 'deleteActivity']] as const)(
+    'deletes only %s through the protected Host receipt', async (eventId, action) => {
+      const f = deletionFixture()
+      const state = hostFixture(f.data)
+      const actions = createFormalEventManagementV9Controller(state.host, () => 'unused', f.scope)
+      const result = await actions[action](eventId)
+      expect(result).toMatchObject({ affectedId: eventId, selection: f.scope,
+        selectionCurrent: true, receipt: { revision: 1,
+          preMutationBackup: { operation: 'delete-event', revision: 0 } } })
+      expect(result.document.events.map((item) => item.id))
+        .toEqual(f.data.events.filter((item) => item.id !== eventId).map((item) => item.id))
+      expect(selectV9ResolvedEvents(result.document, { ...f.scope, teachingUnitId: null })
+        .some((item) => item.id === eventId)).toBe(false)
+      expect(state.deleteResolvedEventInternal).toHaveBeenCalledTimes(1)
+      expect(state.update).not.toHaveBeenCalled()
+      const repeated = createFormalEventManagementV9Controller(state.host, () => 'unused', f.scope)
+      await expect(repeated[action](eventId)).rejects.toMatchObject({ code: 'not-found' })
+    })
+
+  it('rejects missing, wrong kind, foreign scope, unresolved and referenced Events', async () => {
+    const f = deletionFixture()
+    const state = hostFixture(f.data)
+    const actions = createFormalEventManagementV9Controller(state.host, () => 'unused', f.scope)
+    await expect(actions.deleteMeeting('')).rejects.toMatchObject({ code: 'invalid-authorization' })
+    await expect(actions.deleteMeeting('missing')).rejects.toMatchObject({ code: 'not-found' })
+    await expect(actions.deleteMeeting('activity')).rejects.toMatchObject({ code: 'invalid-authorization' })
+    await expect(actions.deleteActivity('meeting')).rejects.toMatchObject({ code: 'invalid-authorization' })
+    await expect(actions.deleteMeeting('other-teacher')).rejects.toMatchObject({ code: 'invalid-authorization' })
+    await expect(actions.deleteMeeting('other-project')).rejects.toMatchObject({ code: 'invalid-authorization' })
+    const wrongTable = createFormalEventManagementV9Controller(state.host, () => 'unused',
+      { projectId: f.projectA, timetableId: 'teacher-b' })
+    await expect(wrongTable.deleteMeeting('meeting')).rejects.toMatchObject({ code: 'invalid-authorization' })
+    const wrongProject = createFormalEventManagementV9Controller(state.host, () => 'unused',
+      { projectId: f.projectB, timetableId: 'teacher-c' })
+    await expect(wrongProject.deleteMeeting('meeting')).rejects.toMatchObject({ code: 'invalid-authorization' })
+    const unresolved = { ...f.data, events: [...f.data.events, {
+      id: 'unresolved', projectId: f.projectA, teachingUnitId: null, title: '待確認',
+      type: 'meeting' as const, date: '2026-09-07', startTime: '09:00', endTime: '10:00',
+      color: '#647C88', ownershipStatus: 'unresolved' as const,
+      ownershipIssue: { reason: 'missing-teaching-unit' as const,
+        candidateTimetableIds: ['teacher-a', 'teacher-b'] },
+    }] }
+    const unresolvedState = hostFixture(unresolved)
+    await expect(createFormalEventManagementV9Controller(unresolvedState.host, () => 'unused', f.scope)
+      .deleteMeeting('unresolved')).rejects.toMatchObject({ code: 'invalid-authorization' })
+    const warned = { ...f.data, migrationWarnings: [{ id: 'warning', entityType: 'event' as const,
+      entityId: 'meeting', message: 'historical evidence' }] }
+    const warnedState = hostFixture(warned)
+    await expect(createFormalEventManagementV9Controller(warnedState.host, () => 'unused', f.scope)
+      .deleteMeeting('meeting')).rejects.toMatchObject({ code: 'referenced-warning' })
+    expect(state.deleteResolvedEventInternal).not.toHaveBeenCalled()
+    expect(unresolvedState.deleteResolvedEventInternal).not.toHaveBeenCalled()
+    expect(warnedState.deleteResolvedEventInternal).not.toHaveBeenCalled()
+  })
+
+  it('blocks stale, readonly, pending and Hosts without protected deletion', async () => {
+    const f = deletionFixture()
+    const stale = hostFixture(f.data)
+    const old = createFormalEventManagementV9Controller(stale.host, () => 'unused', f.scope)
+    stale.replace({ ...f.data, projects: [...f.data.projects] })
+    await expect(old.deleteMeeting('meeting')).rejects.toMatchObject({ code: 'stale-document' })
+    const readonly = hostFixture(f.data)
+    readonly.revoke()
+    await expect(createFormalEventManagementV9Controller(readonly.host, () => 'unused', f.scope)
+      .deleteMeeting('meeting')).rejects.toMatchObject({ code: 'not-writable' })
+    const pending = hostFixture(f.data)
+    pending.busy()
+    await expect(createFormalEventManagementV9Controller(pending.host, () => 'unused', f.scope)
+      .deleteMeeting('meeting')).rejects.toMatchObject({ code: 'duplicate-submit' })
+    const absent = hostFixture(f.data)
+    const withoutCapability: FormalV9HostPort = { ...absent.host, deleteResolvedEventInternal: undefined }
+    await expect(createFormalEventManagementV9Controller(withoutCapability, () => 'unused', f.scope)
+      .deleteMeeting('meeting')).rejects.toMatchObject({ code: 'backup-required' })
+  })
+
+  it.each(['project', 'timetable'] as const)('rejects a captured callback after %s changes', async (kind) => {
+    const f = deletionFixture()
+    const state = hostFixture(f.data)
+    let selected: EventV9Scope = f.scope
+    const old = createFormalEventManagementV9Controller(state.host, () => 'unused', f.scope,
+      () => selected)
+    selected = kind === 'project'
+      ? { projectId: f.projectB, timetableId: 'teacher-c' }
+      : { projectId: f.projectA, timetableId: 'teacher-b' }
+    await expect(old.deleteMeeting('meeting')).rejects.toMatchObject({ code: 'invalid-scope' })
+    expect(state.deleteResolvedEventInternal).not.toHaveBeenCalled()
+  })
+
+  it.each(['project', 'timetable'] as const)(
+    'reports persisted deletion for its captured scope when %s changes during the write', async (kind) => {
+      const f = deletionFixture()
+      const state = hostFixture(f.data)
+      let selected: EventV9Scope = f.scope
+      let release!: () => void
+      state.hold(new Promise<void>((resolve) => { release = resolve }))
+      const actions = createFormalEventManagementV9Controller(state.host, () => 'unused', f.scope,
+        () => selected)
+      const first = actions.deleteMeeting('meeting')
+      await expect(actions.deleteMeeting('meeting')).rejects.toMatchObject({ code: 'duplicate-submit' })
+      selected = kind === 'project'
+        ? { projectId: f.projectB, timetableId: 'teacher-c' }
+        : { projectId: f.projectA, timetableId: 'teacher-b' }
+      release()
+      const result = await first
+      expect(result).toMatchObject({ affectedId: 'meeting', selection: f.scope,
+        selectionCurrent: false, receipt: { revision: 1 } })
+      expect(state.document().events.some((item) => item.id === 'meeting')).toBe(false)
+    })
+
+  it('rejects an external revision during the pending protected write', async () => {
+    const f = deletionFixture()
+    const state = hostFixture(f.data)
+    let release!: () => void
+    state.hold(new Promise<void>((resolve) => { release = resolve }))
+    const actions = createFormalEventManagementV9Controller(state.host, () => 'unused', f.scope)
+    const first = actions.deleteMeeting('meeting')
+    state.replace({ ...f.data, projects: [...f.data.projects] })
+    release()
+    await expect(first).rejects.toThrow('stale-snapshot')
+    expect(state.document().events.some((item) => item.id === 'meeting')).toBe(true)
+  })
+
+  it('propagates persistence failures and rejects a mismatched deletion receipt', async () => {
+    const f = deletionFixture()
+    for (const message of ['backup-failure', 'backup-readback-failure', 'write-failure',
+      'rollback-failure', 'post-write-state-unknown']) {
+      const state = hostFixture(f.data)
+      state.deleteResolvedEventInternal.mockRejectedValueOnce(new Error(message))
+      await expect(createFormalEventManagementV9Controller(state.host, () => 'unused', f.scope)
+        .deleteMeeting('meeting')).rejects.toThrow(message)
+      expect(state.document()).toBe(f.data)
+    }
+    const mismatch = hostFixture(f.data)
+    mismatch.mismatch()
+    await expect(createFormalEventManagementV9Controller(mismatch.host, () => 'unused', f.scope)
+      .deleteMeeting('meeting')).rejects.toMatchObject({ code: 'receipt-mismatch' })
   })
 })

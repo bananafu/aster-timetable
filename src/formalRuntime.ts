@@ -84,7 +84,7 @@ export function useFormalV7AppController(): FormalV7AppController {
 
 /**
  * Compile-time boundary for the later formal V9 controller. Mapping does not
- * mount the Host or perform a write; its only mutation capability is host.update.
+ * mount the Host or perform a write. Event deletion uses only the dedicated Host capability.
  */
 export type FormalV9HostPort = {
   document: V9Host['data']
@@ -96,10 +96,12 @@ export type FormalV9HostPort = {
   errorCode: V9Host['errorCode']
   update: V9Host['update']
   updateHighRisk?: V9Host['updateHighRisk']
+  deleteResolvedEventInternal?: V9Host['deleteResolvedEventInternal']
 }
 
 export function toFormalV9HostPort(host: V9Host): FormalV9HostPort {
   return { document: host.data, status: host.status, writable: host.writable, pending: host.pending,
     receipt: host.receipt, revision: host.revision, errorCode: host.errorCode,
-    update: host.update, updateHighRisk: host.updateHighRisk }
+    update: host.update, updateHighRisk: host.updateHighRisk,
+    deleteResolvedEventInternal: host.deleteResolvedEventInternal }
 }

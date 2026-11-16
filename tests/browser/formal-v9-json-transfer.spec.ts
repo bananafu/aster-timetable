@@ -124,7 +124,7 @@ test('backup failure and a stale tab both block JSON replacement while retaining
     await second.close()
   })
 
-test('metadata write failure reloads blocked Recovery with exact document, metadata and import backup evidence',
+test('metadata write failure restores the original document and retains import backup evidence',
   async ({ browser, formalPage: page }) => {
     await proveBrowserContextIsolation(browser, page)
     await initializeFormalV9ThroughProductionEntry(page)
@@ -147,8 +147,9 @@ test('metadata write failure reloads blocked Recovery with exact document, metad
     await page.getByRole('button', { name: '確認匯入' }).click()
     await expect(page.getByRole('alert')).toBeVisible()
     await page.reload({ waitUntil: 'domcontentloaded' })
-    await expect(page.getByRole('heading', { name: '資料復原' })).toBeVisible()
-    await expect(page.getByText(/目前資料無法安全續接/)).toBeVisible()
+    const reloaded = await readFormalV9Evidence(page)
+    expect(reloaded.rawDocument).toBe(before.rawDocument)
+    expect(reloaded.rawMetadata).toBe(before.rawMetadata)
     const evidence = await page.evaluate(async ({ documentKey, activationKey, autoPrefix }) => {
       const moduleUrl = (path: string) => `/aster-timetable/src/${path}`
       const recovery = await import(moduleUrl('formalV9Recovery.ts'))
@@ -160,7 +161,7 @@ test('metadata write failure reloads blocked Recovery with exact document, metad
         backupRaw: backupKey ? port.readExact(backupKey) : null }
     }, { documentKey: APP_DATA_V9_KEY, activationKey: V9_ACTIVATION_KEY,
       autoPrefix: V9_AUTO_BACKUP_PREFIX })
-    expect(evidence).toMatchObject({ kind: 'export-only', documentRaw: raw,
+    expect(evidence).toMatchObject({ kind: 'export-only', documentRaw: before.rawDocument,
       metadataRaw: before.rawMetadata,
       capabilities: { activate: false, resume: false, resumeOrphan: false, export: true } })
     expect(JSON.parse(evidence.backupRaw!)).toMatchObject({ operation: 'import-json',

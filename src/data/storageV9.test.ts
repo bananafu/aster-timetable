@@ -20,6 +20,7 @@ function memory() {
     get length() { return values.size }, key: (index: number) => [...values.keys()][index] ?? null,
     getItem: vi.fn((key: string) => values.get(key) ?? null),
     setItem: vi.fn((key: string, value: string) => { values.set(key, value) }),
+    removeItem: vi.fn((key: string) => { values.delete(key) }),
   }
   return store
 }

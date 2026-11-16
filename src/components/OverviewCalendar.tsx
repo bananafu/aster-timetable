@@ -1,6 +1,7 @@
 import type { CSSProperties } from 'react'
 import { CalendarDays, CheckCircle2, ListTodo, Sparkles } from 'lucide-react'
 import { addDays, formatShortDate, toDateKey } from '../lib/date'
+import { useLocalTodayKey } from '../hooks/useLocalTodayKey'
 import { resolveProjectWeek, type ResolvedScheduleOccurrence } from '../lib/scheduleV4'
 import { scheduleReadStatusMessage, type ScheduleDisplayDay, type ScheduleDisplayEvent,
   type ScheduleDisplayOccurrence } from '../lib/scheduleDisplay'
@@ -59,7 +60,7 @@ function CourseItem({ lesson, onLessonClick, onOneOffClick, readOnly }: { lesson
   </button>
 }
 
-function EventItem({ event }: { event: ScheduleDisplayEvent }) {
+export function EventItem({ event }: { event: ScheduleDisplayEvent }) {
   const label = eventLabel(event)
   const Icon = event.type === 'meeting' ? CalendarDays : event.type === 'activity' ? Sparkles : ListTodo
   return <article className={`overview-event overview-event-${event.type}`} role="group" aria-label={`${label} ${event.startTime} 至 ${event.endTime} ${event.title}`}>
@@ -90,6 +91,7 @@ export function OverviewCalendar(props: Props) {
   const { weekStart } = props
   const dates = Array.from({ length: 7 }, (_, index) => addDays(weekStart, index - 1))
   const resolved = props.mode === 'resolved'
+  const todayKey = useLocalTodayKey(resolved)
   const message = resolved ? scheduleReadStatusMessage(props.readStatus) : null
   if (message) return <div className="cross-school-empty">{message}</div>
   const resolvedDays: readonly ScheduleDisplayDay[] = resolved ? props.days : (() => {
@@ -110,7 +112,8 @@ export function OverviewCalendar(props: Props) {
         ...events.filter((event) => event.date === dateKey)
           .map((event) => ({ kind: 'event' as const, event, startTime: event.startTime, endTime: event.endTime })),
       ].sort((left, right) => left.startTime.localeCompare(right.startTime) || left.endTime.localeCompare(right.endTime))
-      return <section key={dateKey} className="overview-day" aria-label={`${dateKey} ${weekLabels[date.getDay()]}`}>
+      return <section key={dateKey} className="overview-day" aria-label={`${dateKey} ${weekLabels[date.getDay()]}`}
+        aria-current={resolved && dateKey === todayKey ? 'date' : undefined}>
         <h3><span>{weekLabels[date.getDay()]}</span><strong>{formatShortDate(date)}</strong></h3>
         <div className="overview-day-items">{items.length ? items.map((item) => item.kind === 'course'
           ? <CourseItem key={item.lesson.key} lesson={item.lesson}
