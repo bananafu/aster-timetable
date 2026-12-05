@@ -15,7 +15,7 @@ test('Sidebar Meeting and Activity use verified V9 writes, week display, confirm
       const dialog = page.getByRole('dialog', { name: '會議與活動' })
       await dialog.getByRole('button', { name: `新增${label}` }).click()
       await dialog.getByLabel('事件名稱').fill(`${label}原名`)
-      await dialog.getByLabel('日期').fill(monday)
+      await dialog.getByLabel(kind === 'activity' ? '起日' : '日期').fill(monday)
       await dialog.getByRole('button', { name: '儲存' }).click()
       await expect(dialog.getByText(`${label}原名`)).toBeVisible()
       expectedRevision += 1

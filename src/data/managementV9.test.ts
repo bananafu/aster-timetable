@@ -9,6 +9,7 @@ import { archiveProjectV9, copyProjectV9, createClassV9, createSchoolV9,
   getClassV9Impact, getProjectV9Impact,
   reactivateProjectV9, updateClassV9, updateSchoolV9, updateTeachingUnitV9 } from './managementV9'
 import { asV8ValidationProjection, isCompatibleAppDataV9 } from './validators/v9'
+import { createEventV9 } from './eventMutationsV9'
 
 function fixture() {
   let serial = 0
@@ -120,6 +121,28 @@ describe('V8 teacher-owned management adapters', () => {
     expect(copied.events).toEqual(data.events)
     expect(isCompatibleAppDataV9(copied)).toBe(true)
     expect(data.activeProjectId).toBe(f.projectId)
+  })
+
+  it('keeps extended Activity bytes when V8-backed Project copy and empty deletion return V9', () => {
+    const f = fixture()
+    const unit = f.data.teachingUnits[0]
+    const table = f.data.timetables[0]
+    const data = createEventV9(f.data, { projectId: f.projectId, timetableId: table.id }, {
+      type: 'activity', teachingUnitId: unit.id, title: '跨日全天', date: '2026-10-01',
+      endDate: '2026-10-03', allDay: true, color: '#123456',
+    }, f.id())
+    const sourceEvent = data.events[0]
+    const copied = copyProjectV9(data, { sourceProjectId: f.projectId, name: '新學期',
+      academicYear: 116, semester: 'second', units: [{ sourceUnitId: unit.id,
+        sourceEffectiveDate: '2026-10-01', startDate: '2027-02-01', endDate: '2027-07-31',
+        anchorDate: '2027-02-01', anchorPattern: 'A' }] }, f.id)
+    expect(copied.events).toEqual([sourceEvent])
+    expect(copied.events[0]).not.toHaveProperty('startTime')
+    expect(copied.events[0]).not.toHaveProperty('endTime')
+    const empty = createEmptyProjectV9(copied, { name: '空白' }, f.id())
+    const deleted = deleteEmptyProjectV9(empty, empty.activeProjectId!, true)
+    expect(deleted.events).toEqual([sourceEvent])
+    expect(isCompatibleAppDataV9(deleted)).toBe(true)
   })
 
   it('remaps fixed Lesson, Class, Subject and Timetable together while rejecting referenced Class deletion', () => {

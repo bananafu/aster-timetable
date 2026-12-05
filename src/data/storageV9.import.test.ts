@@ -2,11 +2,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createFormalV9RecoveryExportPort, inspectFormalV9Recovery } from '../formalV9Recovery'
 import { inspectFormalRuntime } from '../formalRuntime'
 import { createEmptyProjectV9 } from './managementV9'
+import { createEventV9 } from './eventMutationsV9'
+import { createBlankProjectV9, createTeacherTimetableV9 } from './teacherSubjectsV9'
+import { parseV9JsonImportCandidate } from '../formalV9JsonTransfer'
 import { initializeFreshV9 } from './initializeFreshV9'
 import { fingerprintV7Raw } from './activationV8'
 import { APP_DATA_V9_KEY, V9_ACTIVATION_KEY, V9_AUTO_BACKUP_PREFIX,
   createConfirmedV9ExportSnapshot, createEmptyAppDataV9, loadAppDataV9, persistAppDataV9,
-  replaceAppDataV9FromValidatedImport } from './storageV9'
+  persistAuthorizedEventDeletionV9, replaceAppDataV9FromValidatedImport } from './storageV9'
 
 const time = '2026-11-12T01:00:00.000Z'
 
@@ -43,6 +46,57 @@ async function ready() {
 }
 
 describe('V9 verified export and dedicated JSON replacement persistence', () => {
+  it('round-trips an all-day Activity through verified storage, JSON, backup and Recovery evidence', async () => {
+    const fixture = await ready()
+    let serial = 0
+    const id = () => `activity-storage-${++serial}`
+    let next = createBlankProjectV9(fixture.current, { name: '活動專案', academicYear: 115,
+      semester: 'first', startDate: '2026-08-01', endDate: '2027-01-31' }, id)
+    const projectId = next.activeProjectId!
+    const unitId = next.teachingUnits[0].id
+    next = createTeacherTimetableV9(next, projectId, { name: '教師課表', teacherName: '教師' }, id())
+    next = createEventV9(next, { projectId, timetableId: next.timetables[0].id }, {
+      type: 'activity', teachingUnitId: unitId, title: '跨日全天', date: '2026-11-12',
+      endDate: '2026-11-14', allDay: true, color: '#123456',
+    }, id())
+    const before = fixture.expected()
+    const receipt = await persistAppDataV9(fixture.storage, fixture.current, next, before)
+    expect(receipt.revision).toBe(1)
+    const loaded = loadAppDataV9(fixture.storage)
+    expect(loaded.document?.events).toEqual(next.events)
+    expect(loaded.document?.events[0]).not.toHaveProperty('startTime')
+    const snapshot = await createConfirmedV9ExportSnapshot(fixture.storage, fixture.expected())
+    const imported = await parseV9JsonImportCandidate('activity.json', snapshot.raw)
+    expect(imported.document.events).toEqual(next.events)
+    expect(imported.raw).toBe(loaded.rawDocument)
+    const originalRaw = loaded.rawDocument
+    const realWrite = fixture.storage.setItem.getMockImplementation()!
+    fixture.storage.setItem.mockImplementation((key, value) => {
+      if (key.startsWith(V9_AUTO_BACKUP_PREFIX)) throw new Error('quota')
+      realWrite(key, value)
+    })
+    await expect(persistAppDataV9(fixture.storage, next,
+      { ...next, events: next.events.map((item) => ({ ...item, title: '變更' })) }, fixture.expected()))
+      .rejects.toMatchObject({ code: 'backup-failure' })
+    expect(fixture.storage.getItem(APP_DATA_V9_KEY)).toBe(originalRaw)
+    fixture.storage.setItem.mockImplementation(realWrite)
+    const event = next.events[0]
+    if (event.ownershipStatus !== 'resolved') throw new Error('unresolved fixture Event')
+    const deleted = await persistAuthorizedEventDeletionV9(fixture.storage, next, {
+      eventId: event.id, eventType: 'activity', projectId, timetableId: next.timetables[0].id,
+      teachingUnitId: unitId, originalRevision: 1, originalEventRaw: JSON.stringify(event),
+      ownershipStatus: 'resolved',
+    }, fixture.expected())
+    expect(deleted.preMutationBackup?.rawDocument).toBe(originalRaw)
+    const recovery = await inspectFormalV9Recovery(fixture.storage)
+    const exportPort = createFormalV9RecoveryExportPort(recovery)
+    const backup = exportPort.entries.find(({ key }) => key.startsWith(V9_AUTO_BACKUP_PREFIX))
+    expect(backup).toBeDefined()
+    expect(JSON.parse(exportPort.readExact(backup!.key)!)).toMatchObject({ rawDocument: originalRaw,
+      revision: 1 })
+    expect((await parseV9JsonImportCandidate('backup.json', originalRaw!)).document.events).toEqual(next.events)
+    expect(recovery.kind).toBe('export-only')
+  })
   it('exports exact confirmed raw, digest and revision under the existing Web Lock', async () => {
     const fixture = await ready()
     const snapshot = await createConfirmedV9ExportSnapshot(fixture.storage, fixture.expected())

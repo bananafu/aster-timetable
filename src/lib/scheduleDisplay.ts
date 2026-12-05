@@ -1,4 +1,5 @@
 import type { ResolvedCalendarEventV8 } from '../types'
+import type { ResolvedCalendarEventV9 } from '../types/v9'
 import type { V9ReadDay, V9ReadOccurrence, V9ReadStatus } from './scheduleV9'
 
 export type ScheduleDisplayOccurrence = Readonly<{
@@ -37,9 +38,13 @@ export type ScheduleDisplayEvent = Readonly<{
   id: string
   type: 'meeting' | 'activity' | 'task'
   date: string
-  startTime: string
-  endTime: string
+  endDate?: string
+  allDay?: boolean
+  startTime?: string
+  endTime?: string
   title: string
+  teachingUnitId?: string
+  schoolId?: string
 }>
 
 export type ScheduleDisplaySchool = Readonly<{ id: string; name: string }>
@@ -85,11 +90,16 @@ export function toScheduleDisplayDays(days: readonly V9ReadDay[]): readonly Sche
 }
 
 export function toScheduleDisplayEvents(
-  events: readonly Readonly<ResolvedCalendarEventV8>[],
+  events: readonly (Readonly<ResolvedCalendarEventV9> | Readonly<ResolvedCalendarEventV8>)[],
+  units: readonly { id: string; schoolId: string }[] = [],
 ): readonly ScheduleDisplayEvent[] {
   return events.filter((event) => event.type === 'meeting' || event.type === 'activity')
     .map((event) => ({ id: event.id, type: event.type as 'meeting' | 'activity', date: event.date,
-      startTime: event.startTime, endTime: event.endTime, title: event.title }))
+      ...('endDate' in event && event.endDate !== undefined && { endDate: event.endDate }),
+      ...('allDay' in event && event.allDay !== undefined && { allDay: event.allDay }),
+      startTime: event.startTime, endTime: event.endTime, title: event.title,
+      ...(units.length > 0 && { teachingUnitId: event.teachingUnitId ?? undefined,
+        schoolId: units.find((unit) => unit.id === event.teachingUnitId)?.schoolId }) }))
 }
 
 export function isActualTeachingOccurrence(lesson: ScheduleDisplayOccurrence): boolean {

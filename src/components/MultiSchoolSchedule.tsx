@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState, type CSSProperties, type DragEvent } from 'react'
 import { AlertTriangle, MapPin } from 'lucide-react'
 import { EventItem } from './OverviewCalendar'
+import { ActivityBarSegments } from './ActivityBarSegments'
+import { activityBarRows, isActivityBar, weekendOnlyActivities } from '../lib/activityWeek'
 import { addDays, dayNames, formatShortDate, toDateKey } from '../lib/date'
 import { useLocalTodayKey } from '../hooks/useLocalTodayKey'
 import { createLessonDragIntent, type LessonDragIntent } from '../lib/lessonDrag'
@@ -39,6 +41,7 @@ interface ResolvedProps {
   readStatus: V9ReadStatus
   days: readonly ScheduleDisplayDay[]
   events?: readonly ScheduleDisplayEvent[]
+  onActivityClick?: (eventId: string) => void
   schools: readonly ScheduleDisplaySchool[]
   teachingUnits: readonly ScheduleDisplayTeachingUnit[]
   onHeaderTeachingUnitChange?: (teachingUnitId: string | null, schoolId: string | null) => void
@@ -149,6 +152,8 @@ export function MultiSchoolSchedule(props: Props) {
   const headerTeachingUnitId = scope === 'school' && unitId !== 'all'
     && units.some((item) => item.id === unitId && item.schoolId === schoolId) ? unitId : null
   const headerSchoolId = scope === 'school' && schools.some((item) => item.id === schoolId) ? schoolId : null
+  const visibleEvents = resolvedEvents.filter((event) => scope !== 'school'
+    || (event.schoolId === schoolId && (unitId === 'all' || event.teachingUnitId === unitId)))
   useEffect(() => {
     if (resolved) onHeaderTeachingUnitChange?.(headerTeachingUnitId, headerSchoolId)
   }, [headerTeachingUnitId, headerSchoolId, onHeaderTeachingUnitChange, resolved])
@@ -170,6 +175,9 @@ export function MultiSchoolSchedule(props: Props) {
   const weekendLessonCount = [fullSchedule[0], fullSchedule[6]].flatMap((day) => day?.lessons ?? [])
     .filter(({ lesson }) => isActualTeachingOccurrence(lesson)).length
   const schedule = showWeekend ? fullSchedule : fullSchedule.slice(1, 6)
+  const weekDateKeys = fullSchedule.map((day) => toDateKey(day.date))
+  const barRows = activityBarRows(visibleEvents, schedule.map((day) => toDateKey(day.date)))
+  const weekendActivityCount = weekendOnlyActivities(visibleEvents, weekDateKeys)
   const conflictCount = schedule.flatMap((day) => day.lessons)
     .filter(({ lesson }) => isActualTeachingOccurrence(lesson) && lesson.hasConflict).length
   const draggedUnit = draggedLesson?.legacy
@@ -221,7 +229,7 @@ export function MultiSchoolSchedule(props: Props) {
       </div>}
       {conflictCount > 0 && <p className="schedule-conflict-summary" role="status"><AlertTriangle size={14} />本週有 {conflictCount} 堂課涉及時間衝突</p>}
     </div>
-    {!showWeekend && weekendLessonCount > 0 && <div className="weekend-lesson-notice" role="status"><span>本週週末有 {weekendLessonCount} 堂課</span><button type="button" onClick={() => setShowWeekend(true)}>顯示週末</button></div>}
+    {!showWeekend && (weekendLessonCount > 0 || weekendActivityCount > 0) && <div className="weekend-lesson-notice" role="status"><span>{weekendLessonCount > 0 ? `本週週末有 ${weekendLessonCount} 堂課` : ''}{weekendLessonCount > 0 && weekendActivityCount > 0 ? '、' : ''}{weekendActivityCount > 0 ? `${weekendActivityCount} 筆活動` : ''}</span><button type="button" onClick={() => setShowWeekend(true)}>顯示週末</button></div>}
 	    {(draggedLesson || dragFeedback) && <div className={`drag-status ${dragFeedback ? 'warning' : ''}`} role="status">{draggedLesson ? `正在拖曳：${draggedLesson.lesson.subjectName}・${draggedLesson.lesson.className}；按 Escape 取消。` : dragFeedback}<button type="button" onClick={() => setDragFeedback('')}>關閉</button></div>}
 
     <div className="multi-schedule-scroll">
@@ -230,9 +238,12 @@ export function MultiSchoolSchedule(props: Props) {
           aria-label={`${toDateKey(date)} 課表`}
           aria-current={resolved && toDateKey(date) === todayKey ? 'date' : undefined}>
           <header><span>{showWeekend ? weekDayLabels[dayIndex] : dayNames[dayIndex]}</span><strong>{formatShortDate(date)}</strong></header>
+          <ActivityBarSegments segments={barRows.map((row) => row[dayIndex])}
+            onActivityClick={resolved ? props.onActivityClick : undefined} />
           <div className="multi-day-lessons">
             {draggedLesson?.legacy && draggedUnit && legacyData && <div className="lesson-drop-targets" aria-label={`${toDateKey(date)} 可放置節次`}>{[...draggedUnit.periods].sort((left, right) => left.order - right.order).map((period) => { const result = createLessonDragIntent(legacyData, draggedLesson.legacy!, { date: toDateKey(date), startTime: period.startTime, endTime: period.endTime, timetableId }); return <div key={period.id} className={`lesson-drop-target ${result.valid ? 'valid' : 'invalid'} ${result.valid && result.intent.conflictLessonIds.length ? 'occupied' : ''}`} onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); dropLesson(toDateKey(date), period.startTime, period.endTime) }}><strong>{period.label}</strong><span>{period.startTime}–{period.endTime}</span><em>{result.valid ? result.intent.conflictLessonIds.length ? '已有課程' : '放置於此' : '不可放置'}</em></div> })}</div>}
-            {lessons.length === 0 && !resolvedEvents.some((event) => event.date === toDateKey(date))
+            {lessons.length === 0 && !visibleEvents.some((event) => !isActivityBar(event) && event.date === toDateKey(date))
+              && !barRows.some((row) => row[dayIndex])
               ? <p className="cross-school-empty">無有效課程</p>
               : lessons.map(({ lesson, legacy }, index) => <LessonCard key={lesson.key} lesson={lesson}
                 previous={lessons[index - 1]?.lesson} readOnly={resolved && !onLessonClick}
@@ -245,8 +256,8 @@ export function MultiSchoolSchedule(props: Props) {
                 onDragOver={lesson.kind === 'recurring' && draggedLesson ? (event) => event.preventDefault() : undefined}
                 onDrop={lesson.kind === 'recurring' ? (event) => { event.preventDefault(); dropLesson(lesson.date,
                   lesson.startTime, lesson.endTime, lesson) } : undefined} />)}
-            {resolvedEvents.filter((event) => event.date === toDateKey(date))
-              .sort((left, right) => left.startTime.localeCompare(right.startTime))
+            {visibleEvents.filter((event) => !isActivityBar(event) && event.date === toDateKey(date))
+              .sort((left, right) => (left.startTime ?? '').localeCompare(right.startTime ?? ''))
               .map((event) => <EventItem key={event.id} event={event} />)}
           </div>
         </section>)}

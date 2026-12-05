@@ -467,6 +467,13 @@ input[type="date"], input[type="time"], .week-controls, .period-label, .day-head
 .formal-event-manager button:disabled { opacity: .5; cursor: not-allowed; }
 .multi-day-lessons > .overview-event { border-bottom: 1px solid var(--color-border-soft); }
 .formal-event-time-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.activity-bar-tracks { display: grid; grid-auto-rows: 30px; padding: 8px 0 0; }
+.activity-bar-segment, .activity-bar-placeholder { display: block; min-width: 0; height: 26px; margin: 0; }
+.activity-bar-segment { overflow: hidden; padding: 4px 7px; color: var(--color-focus); background: var(--color-primary-soft); border: 1px solid var(--color-primary); border-radius: var(--radius-sm); font: 500 11px/1.4 var(--font-zh); text-align: left; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.activity-bar-segment.continues-before { border-top-left-radius: 0; border-bottom-left-radius: 0; border-left-color: transparent; }
+.activity-bar-segment.continues-after { border-top-right-radius: 0; border-bottom-right-radius: 0; border-right-color: transparent; }
+.activity-bar-segment:disabled { cursor: default; }
+.activity-bar-segment:focus-visible { position: relative; z-index: 1; outline: 2px solid var(--color-focus); outline-offset: -2px; }
 @media (max-width: 560px) { .formal-event-time-grid { grid-template-columns: 1fr; } }
 .overview-day[aria-current="date"], .multi-day-column[aria-current="date"] {
   background: color-mix(in srgb, var(--color-primary-soft) 72%, transparent);

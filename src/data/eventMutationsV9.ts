@@ -1,12 +1,12 @@
-import type { ResolvedCalendarEventV8 } from '../types'
-import type { AppDataV9 } from '../types/v9'
+import type { AppDataV9, ResolvedCalendarEventV9 } from '../types/v9'
 import { isCompatibleAppDataV9, isExactAppDataV9EventDeletion,
   isSafeAppDataV9Update } from './validators/v9'
 
 export type EventV9Scope = { projectId: string | null; timetableId: string | null }
-export type EventV9Draft = Pick<ResolvedCalendarEventV8,
-  'teachingUnitId' | 'title' | 'type' | 'date' | 'startTime' | 'endTime' | 'color'>
-  & Pick<ResolvedCalendarEventV8, 'location' | 'notes'>
+export type EventV9Draft = Pick<ResolvedCalendarEventV9,
+  'teachingUnitId' | 'title' | 'type' | 'date' | 'color' | 'location' | 'notes'> & {
+    endDate?: string; allDay?: boolean; startTime?: string; endTime?: string
+  }
 
 export type EventV9ErrorCode = 'invalid-document' | 'invalid-scope' | 'not-found'
   | 'invalid-date' | 'invalid-draft' | 'id-collision' | 'already-changed' | 'unsafe-update'
@@ -33,8 +33,8 @@ const dateValid = (value: string) => {
   return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value
 }
 const timeValid = (value: string) => typeof value === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(value)
-const draftKeys = new Set(['teachingUnitId', 'title', 'type', 'date', 'startTime', 'endTime',
-  'location', 'notes', 'color'])
+const draftKeys = new Set(['teachingUnitId', 'title', 'type', 'date', 'endDate', 'allDay',
+  'startTime', 'endTime', 'location', 'notes', 'color'])
 
 function scope(data: AppDataV9, selected: EventV9Scope) {
   if (!isCompatibleAppDataV9(data)) fail('invalid-document', 'Invalid V9 document.')
@@ -56,15 +56,29 @@ function content(data: AppDataV9, selected: EventV9Scope, draft: EventV9Draft) {
     && item.projectId === selected.projectId
     && data.schools.some((school) => school.id === item.schoolId && school.projectId === selected.projectId))
   if (!unit) return fail('invalid-scope', 'Event TeachingUnit does not belong to the selected Project.')
-  if (!dateValid(draft.date) || draft.date < unit.startDate || draft.date > unit.endDate) {
+  const endDate = draft.endDate ?? draft.date
+  if (!dateValid(draft.date) || !dateValid(endDate) || draft.date < unit.startDate
+    || endDate > unit.endDate || endDate < draft.date) {
     fail('invalid-date', 'Event date is outside the selected TeachingUnit term.')
   }
-  if (!['meeting', 'activity'].includes(draft.type) || !timeValid(draft.startTime)
-    || !timeValid(draft.endTime) || draft.startTime >= draft.endTime
+  if (!['meeting', 'activity'].includes(draft.type)
     || typeof draft.title !== 'string' || !draft.title.trim()
     || typeof draft.color !== 'string' || !draft.color.trim()
     || (draft.location !== undefined && typeof draft.location !== 'string')
     || (draft.notes !== undefined && typeof draft.notes !== 'string')) {
+    fail('invalid-draft', 'Event content or time is invalid.')
+  }
+  if (draft.type === 'meeting' && (draft.endDate !== undefined || draft.allDay !== undefined)) {
+    fail('invalid-draft', 'Meeting must remain a single timed day.')
+  }
+  if (draft.allDay === true) {
+    if (draft.type !== 'activity' || draft.startTime !== undefined || draft.endTime !== undefined) {
+      fail('invalid-draft', 'All-day Activity cannot store times.')
+    }
+  } else if (draft.allDay !== undefined && draft.allDay !== false) {
+    fail('invalid-draft', 'Invalid all-day flag.')
+  } else if (!timeValid(draft.startTime!) || !timeValid(draft.endTime!)
+    || `${endDate}T${draft.endTime}` <= `${draft.date}T${draft.startTime}`) {
     fail('invalid-draft', 'Event content or time is invalid.')
   }
 }
@@ -88,12 +102,14 @@ export function createEventV9(data: AppDataV9, selected: EventV9Scope,
   draft: EventV9Draft, id: string): AppDataV9 {
   content(data, selected, draft)
   if (!idAvailable(data, id)) fail('id-collision', 'Event ID is unavailable.')
-  const event: ResolvedCalendarEventV8 = { id, projectId: selected.projectId!,
+  const event = { id, projectId: selected.projectId!,
     timetableId: selected.timetableId!, teachingUnitId: draft.teachingUnitId,
     ownershipStatus: 'resolved', title: draft.title, type: draft.type, date: draft.date,
-    startTime: draft.startTime, endTime: draft.endTime, color: draft.color,
+    ...(draft.endDate !== undefined && { endDate: draft.endDate }),
+    ...(draft.allDay === true ? { allDay: true as const }
+      : { startTime: draft.startTime!, endTime: draft.endTime! }), color: draft.color,
     ...(draft.location !== undefined && { location: draft.location }),
-    ...(draft.notes !== undefined && { notes: draft.notes }), origin: 'user' }
+    ...(draft.notes !== undefined && { notes: draft.notes }), origin: 'user' } as ResolvedCalendarEventV9
   return safe(data, { ...data, events: [...data.events, event] })
 }
 
@@ -111,9 +127,13 @@ export function updateEventV9(data: AppDataV9, selected: EventV9Scope,
     fail('invalid-scope', 'Event TeachingUnit ownership cannot change during editing.')
   }
   content(data, selected, draft)
-  const updated: ResolvedCalendarEventV8 = { ...original, title: draft.title, type: draft.type,
-    date: draft.date, startTime: draft.startTime, endTime: draft.endTime, color: draft.color,
-    location: draft.location, notes: draft.notes }
+  const { startTime: _start, endTime: _end, endDate: _date, allDay: _allDay, ...base } = original
+  void _start; void _end; void _date; void _allDay
+  const updated = { ...base, title: draft.title, type: draft.type, date: draft.date,
+    ...(draft.endDate !== undefined && { endDate: draft.endDate }),
+    ...(draft.allDay === true ? { allDay: true as const }
+      : { startTime: draft.startTime!, endTime: draft.endTime! }), color: draft.color,
+    location: draft.location, notes: draft.notes } as ResolvedCalendarEventV9
   if (JSON.stringify(updated) === JSON.stringify(original)) fail('already-changed', 'Event has no changes.')
   return safe(data, { ...data, events: data.events.map((item) => item.id === eventId ? updated : item) })
 }
@@ -142,7 +162,7 @@ export function prepareEventDeletionV9(data: AppDataV9,
   const unit = data.teachingUnits.find((item) => item.id === original.teachingUnitId
     && item.projectId === original.projectId
     && data.schools.some((school) => school.id === item.schoolId && school.projectId === original.projectId))
-  if (!unit || original.date < unit.startDate || original.date > unit.endDate) {
+  if (!unit || original.date < unit.startDate || (original.endDate ?? original.date) > unit.endDate) {
     fail('invalid-scope', 'Event TeachingUnit ownership is invalid.')
   }
   // An entityId match is ambiguous even if a legacy warning has another entityType.

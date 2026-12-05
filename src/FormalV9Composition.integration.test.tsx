@@ -432,7 +432,7 @@ describe('formal V9 management composition', () => {
     const f = readableFixture()
     const data = structuredClone(f.data)
     data.events = data.events.map((item) => item.id === 'visible-meeting' || item.id === 'visible-activity'
-      ? { ...item, startTime: '08:07', endTime: '09:13' } : item)
+      ? { ...item, startTime: '08:07', endTime: '09:13' } as typeof item : item)
     await activate(data)
     const view = await mount()
     fireEvent.click(screen.getByRole('button', { name: '會議與活動' }))

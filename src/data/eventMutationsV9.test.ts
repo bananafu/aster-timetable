@@ -8,7 +8,7 @@ import { createEventV9, prepareEventDeletionV9, updateEventV9, type EventV9Draft
   type EventV9DeleteAuthorization, type EventV9Scope } from './eventMutationsV9'
 import { fingerprintV7Raw } from './activationV8'
 import { V9_AUTO_BACKUP_PREFIX } from './storageV9'
-import { isCompatibleAppDataV9, isExactAppDataV9EventDeletion,
+import { asV8ValidationProjection, isCompatibleAppDataV9, isExactAppDataV9EventDeletion,
   isSafeAppDataV9Update } from './validators/v9'
 import { selectV9ResolvedEvents } from '../lib/scheduleV9'
 import { createFormalEventManagementV9Controller } from '../formalEventManagementV9'
@@ -43,6 +43,81 @@ const code = (operation: () => unknown) => {
 }
 
 describe('Formal V9 one-day Event domain', () => {
+  it('keeps one Activity ID for all-day spans and timed overnight spans without persisted placeholder times', () => {
+    const f = fixture()
+    const { startTime: _start, endTime: _end, ...base } = draft(f.unitA.id,
+      { type: 'activity', date: '2026-09-06' })
+    void _start; void _end
+    const allDay = createEventV9(f.data, f.scope,
+      { ...base, endDate: '2026-09-09', allDay: true }, 'all-day')
+    expect(allDay.events[0]).toMatchObject({ id: 'all-day', date: '2026-09-06',
+      endDate: '2026-09-09', allDay: true })
+    expect('startTime' in allDay.events[0]).toBe(false)
+    expect('endTime' in allDay.events[0]).toBe(false)
+    expect(selectV9ResolvedEvents(allDay, { ...f.scope, teachingUnitId: null }, '2026-09-08')
+      .map((item) => item.id)).toEqual(['all-day'])
+    expect(selectV9ResolvedEvents(allDay,
+      { projectId: f.projectA, timetableId: 'teacher-b', teachingUnitId: null }, '2026-09-08')).toEqual([])
+    expect(selectV9ResolvedEvents(allDay,
+      { projectId: f.projectB, timetableId: 'teacher-c', teachingUnitId: null }, '2026-09-08')).toEqual([])
+    const projected = asV8ValidationProjection(allDay)
+    expect(projected.events[0]).toMatchObject({ startTime: '00:00', endTime: '23:59' })
+    expect('startTime' in allDay.events[0]).toBe(false)
+    const timed = createEventV9(allDay, f.scope, draft(f.unitA.id, {
+      type: 'activity', date: '2026-09-07', endDate: '2026-09-08',
+      startTime: '23:30', endTime: '00:15',
+    }), 'overnight')
+    expect(isCompatibleAppDataV9(timed)).toBe(true)
+    expect(timed.events[1]).toMatchObject({ id: 'overnight', endDate: '2026-09-08',
+      startTime: '23:30', endTime: '00:15' })
+    expect(isSafeAppDataV9Update(allDay, timed)).toBe(true)
+    const edited = updateEventV9(timed, f.scope, 'all-day', draft(f.unitA.id,
+      { type: 'activity', date: '2026-09-07', startTime: '09:00', endTime: '10:00' }))
+    expect(edited.events[0]).toMatchObject({ id: 'all-day', startTime: '09:00', endTime: '10:00' })
+    expect('allDay' in edited.events[0]).toBe(false)
+    expect('endDate' in edited.events[0]).toBe(false)
+    expect(edited.events[1]).toEqual(timed.events[1])
+  })
+
+  it('rejects invalid span endpoints, all-day times, and multi-day Meetings', () => {
+    const f = fixture()
+    const activity = draft(f.unitA.id, { type: 'activity' })
+    for (const changed of [{ endDate: '2026-09-06' }, { endDate: '2027-02-01' },
+      { endDate: '2026-02-30' }, { endDate: '2026-09-08', startTime: '25:00' }]) {
+      expect(code(() => createEventV9(f.data, f.scope, { ...activity, ...changed }, 'invalid')))
+        .not.toBe('no-error')
+    }
+    expect(code(() => createEventV9(f.data, f.scope,
+      { ...activity, allDay: true }, 'invalid'))).toBe('invalid-draft')
+    expect(code(() => createEventV9(f.data, f.scope,
+      { ...activity, endDate: '2026-09-08', type: 'meeting' }, 'invalid'))).toBe('invalid-draft')
+    expect(code(() => createEventV9(f.data, f.scope,
+      { ...activity, endTime: '08:00' }, 'invalid'))).toBe('invalid-draft')
+  })
+  it('keeps an all-day Activity intact through a V8-backed Lesson mutation', () => {
+    const f = fixture()
+    const { startTime: _start, endTime: _end, ...fields } = draft(f.unitA.id,
+      { type: 'activity', title: '跨日全天', date: '2026-09-07' })
+    void _start; void _end
+    let data = createEventV9(f.data, f.scope,
+      { ...fields, endDate: '2026-09-09', allDay: true }, 'protected-activity')
+    const original = data.events[0]
+    data = createTeacherSubjectV9(data, f.projectA, 'teacher-a', {
+      name: '數學', shortName: '數', color: '#223344',
+      applicableSchoolLevels: [f.unitA.schoolLevel] }, 'new-subject')
+    data = createClassV9(data, f.projectA, { teachingUnitId: f.unitA.id, name: '一甲' }, 'new-class')
+    data = configureTeacherSubjectV9(data, f.projectA, 'teacher-a', f.unitA.id,
+      'new-subject', 'new-relation')
+    data = createRecurringLessonV9(data,
+      { projectId: f.projectA, timetableId: 'teacher-a', teachingUnitId: f.unitA.id }, {
+        projectId: f.projectA, timetableId: 'teacher-a', teachingUnitId: f.unitA.id,
+        subjectId: 'new-subject', classId: 'new-class', day: 1,
+        periodId: f.unitA.periods[0].id, weekPattern: 'every',
+      }, 'new-lesson')
+    expect(data.events).toEqual([original])
+    expect(data.events[0]).not.toHaveProperty('startTime')
+    expect(isCompatibleAppDataV9(data)).toBe(true)
+  })
   it.each(['meeting', 'activity'] as const)('prepares only the authorized %s disappearance', (type) => {
     const f = fixture()
     const owned = createEventV9(f.data, f.scope, draft(f.unitA.id, { type }), 'target')

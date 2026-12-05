@@ -2,7 +2,8 @@ import { classDisplayName } from './classes'
 import { fromDateKey, toDateKey } from './date'
 import { getTeachingUnitWeekPattern, timeIntervalsOverlap } from './scheduleV4'
 import { isCompatibleAppDataV9 } from '../data/validators/v9'
-import type { ResolvedCalendarEventV8, TeachingUnit } from '../types'
+import type { TeachingUnit } from '../types'
+import type { ResolvedCalendarEventV9 } from '../types/v9'
 import type { AppDataV9, ProjectV9, SubjectV9 } from '../types/v9'
 
 export type V9ReadScope = Readonly<{
@@ -245,19 +246,22 @@ export function selectV9HeaderWeekPattern(data: AppDataV9, scope: V9ReadScope, d
 
 /** Only explicitly resolved meetings and activities owned by this teacher are visible. */
 export function selectV9ResolvedEventsResult(data: AppDataV9, scope: V9ReadScope,
-  date?: string): V9ReadResult<readonly Readonly<ResolvedCalendarEventV8>[]> {
+  date?: string, filters: V9ReadFilters = {}): V9ReadResult<readonly Readonly<ResolvedCalendarEventV9>[]> {
   const result = context(data, scope)
   if (result.status !== 'ready') return { status: result.status, value: [] }
   const ctx = result.context
-  const value = data.events.filter((event): event is ResolvedCalendarEventV8 =>
+  const unitById = new Map(data.teachingUnits.map((unit) => [unit.id, unit]))
+  const value = data.events.filter((event): event is ResolvedCalendarEventV9 =>
     event.ownershipStatus === 'resolved' && event.projectId === ctx.projectId
     && event.timetableId === ctx.timetableId && (event.type === 'meeting' || event.type === 'activity')
-    && (date === undefined || event.date === date))
+    && (!filters.teachingUnitId || event.teachingUnitId === filters.teachingUnitId)
+    && (!filters.schoolId || unitById.get(event.teachingUnitId ?? '')?.schoolId === filters.schoolId)
+    && (date === undefined || (event.date <= date && (event.endDate ?? event.date) >= date)))
     .map((event) => ({ ...event }))
   return { status: 'ready', value }
 }
 
 export function selectV9ResolvedEvents(data: AppDataV9, scope: V9ReadScope,
-  date?: string): readonly Readonly<ResolvedCalendarEventV8>[] {
-  return selectV9ResolvedEventsResult(data, scope, date).value
+  date?: string, filters: V9ReadFilters = {}): readonly Readonly<ResolvedCalendarEventV9>[] {
+  return selectV9ResolvedEventsResult(data, scope, date, filters).value
 }

@@ -10,6 +10,7 @@ import { createRecurringLessonV8 } from '../recurringLessonsV8'
 import { isCompatibleAppDataV8 } from './v8'
 import { createClassV9, createEmptyProjectV9, createSchoolV9, createTeachingUnitV9 } from '../managementV9'
 import { asV8ValidationProjection, isCompatibleAppDataV9 } from './v9'
+import { createEventV9 } from '../eventMutationsV9'
 
 function fixture(): AppDataV9 {
   let id = 0
@@ -28,7 +29,7 @@ function fixture(): AppDataV9 {
 function withReferences(data: AppDataV9): AppDataV9 {
   const unit = data.teachingUnits[0]
   const projectId = data.activeProjectId!
-  const v8 = { ...data, schemaVersion: 8,
+  const v8 = { ...asV8ValidationProjection(data), schemaVersion: 8,
     projects: data.projects.filter((item): item is TimetableProject => item.term !== null),
     subjects: data.subjects.map((subject) => {
     const { id, name, shortName, color, applicableSchoolLevels, origin } = subject
@@ -51,6 +52,27 @@ function withReferences(data: AppDataV9): AppDataV9 {
 }
 
 describe('V9 Timetable-owned Subject contract', () => {
+  it('accepts old V9 Event JSON and validates extended Activity fields without persisting V8 times', () => {
+    const base = fixture()
+    const scope = { projectId: base.activeProjectId, timetableId: 'teacher-a' }
+    const fields = { type: 'activity' as const, teachingUnitId: base.teachingUnits[0].id,
+      title: '全天活動', date: '2026-09-07', color: '#123456' }
+    const old = createEventV9(base, scope, { ...fields, startTime: '12:20', endTime: '13:00' }, 'old-event')
+    expect(isCompatibleAppDataV9(JSON.parse(JSON.stringify(old)))).toBe(true)
+    const extended = createEventV9(old, scope, { ...fields, endDate: '2026-09-09', allDay: true }, 'span-event')
+    expect(isCompatibleAppDataV9(extended)).toBe(true)
+    expect(extended.events[1]).not.toHaveProperty('startTime')
+    expect(asV8ValidationProjection(extended).events[1]).toMatchObject({
+      startTime: '00:00', endTime: '23:59',
+    })
+    expect(extended.events[1]).not.toHaveProperty('endTime')
+    const malformed = (patch: Record<string, unknown>) => ({ ...extended,
+      events: [extended.events[0], { ...extended.events[1], ...patch }] }) as AppDataV9
+    expect(isCompatibleAppDataV9(malformed({ startTime: '00:00' }))).toBe(false)
+    expect(isCompatibleAppDataV9(malformed({ endDate: '2026-02-30' }))).toBe(false)
+    expect(isCompatibleAppDataV9(malformed({ type: 'meeting' }))).toBe(false)
+    expect(isCompatibleAppDataV9(malformed({ endDate: '2027-02-01' }))).toBe(false)
+  })
   it('validates null-term structural resources natively while excluding them from V8 projection', () => {
     const source = fixture()
     const unit = source.teachingUnits[0]

@@ -6,6 +6,7 @@ import type { FormalV9HostPort } from '../formalRuntime'
 import type { FormalProjectTimetableV9Selection } from '../formalProjectTimetableV9'
 import type { AppDataV8 } from '../types'
 import type { AppDataV9 } from '../types/v9'
+import { asV8ValidationProjection } from '../data/validators/v9'
 import type { FixedLessonPersistencePort, SwapOccurrenceCandidate,
   PermanentSwapRequest, SwapOccurrenceRequest } from '../components/LessonEditor'
 import type { OneOffLessonPersistencePort, OneOffSaveRequest } from '../components/OneOffLessonEditor'
@@ -79,7 +80,7 @@ export function toFormalLessonEditorDataV9(document: AppDataV9,
       && item.timetableId === timetable.id),
     oneOffLessons: document.oneOffLessons.filter((item) => item.projectId === project.id
       && item.timetableId === timetable.id),
-    events: document.events.filter((item) => item.ownershipStatus === 'resolved'
+    events: asV8ValidationProjection(document).events.filter((item) => item.ownershipStatus === 'resolved'
       && item.projectId === project.id && item.timetableId === timetable.id),
     teachingProgress: document.teachingProgress.filter((item) => item.projectId === project.id
       && item.timetableId === timetable.id),

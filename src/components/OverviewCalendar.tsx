@@ -2,6 +2,8 @@ import type { CSSProperties } from 'react'
 import { CalendarDays, CheckCircle2, ListTodo, Sparkles } from 'lucide-react'
 import { addDays, formatShortDate, toDateKey } from '../lib/date'
 import { useLocalTodayKey } from '../hooks/useLocalTodayKey'
+import { activityBarRows, isActivityBar } from '../lib/activityWeek'
+import { ActivityBarSegments } from './ActivityBarSegments'
 import { resolveProjectWeek, type ResolvedScheduleOccurrence } from '../lib/scheduleV4'
 import { scheduleReadStatusMessage, type ScheduleDisplayDay, type ScheduleDisplayEvent,
   type ScheduleDisplayOccurrence } from '../lib/scheduleDisplay'
@@ -24,6 +26,7 @@ interface ResolvedProps {
   readStatus: V9ReadStatus
   days: readonly ScheduleDisplayDay[]
   events: readonly ScheduleDisplayEvent[]
+  onActivityClick?: (eventId: string) => void
   onLessonClick?: (lessonId: string, date: string, overrideId?: string) => void
   onOneOffClick?: (oneOffId: string) => void
 }
@@ -63,9 +66,10 @@ function CourseItem({ lesson, onLessonClick, onOneOffClick, readOnly }: { lesson
 export function EventItem({ event }: { event: ScheduleDisplayEvent }) {
   const label = eventLabel(event)
   const Icon = event.type === 'meeting' ? CalendarDays : event.type === 'activity' ? Sparkles : ListTodo
-  return <article className={`overview-event overview-event-${event.type}`} role="group" aria-label={`${label} ${event.startTime} 至 ${event.endTime} ${event.title}`}>
+  const time = event.allDay ? '全天' : `${event.startTime} 至 ${event.endTime}`
+  return <article className={`overview-event overview-event-${event.type}`} role="group" aria-label={`${label} ${time} ${event.title}`}>
     <Icon size={15} aria-hidden="true" />
-    <div><span className="overview-time">{event.startTime}–{event.endTime}</span><strong>{event.title}</strong><span className="overview-event-kind">{label}</span></div>
+    <div><span className="overview-time">{event.allDay ? '全天' : `${event.startTime}–${event.endTime}`}</span><strong>{event.title}</strong><span className="overview-event-kind">{label}</span></div>
   </article>
 }
 
@@ -104,23 +108,27 @@ export function OverviewCalendar(props: Props) {
   const events = resolved ? props.events : props.data.events
     .filter((event) => event.projectId === props.projectId || event.projectId === null)
     .map(legacyEvent).filter((event): event is ScheduleDisplayEvent => event !== null)
+  const bars = resolved ? activityBarRows(events, resolvedDays.map((day) => toDateKey(day.date))) : []
   return <div className="overview-calendar-scroll"><div className="overview-calendar" aria-label="本週行事曆">
-    {resolvedDays.map(({ date, lessons }) => {
+    {resolvedDays.map(({ date, lessons }, index) => {
       const dateKey = toDateKey(date)
+      const barSegments = bars.map((row) => row[index])
       const items: CalendarItem[] = [
         ...lessons.map((lesson) => ({ kind: 'course' as const, lesson, startTime: lesson.startTime, endTime: lesson.endTime })),
-        ...events.filter((event) => event.date === dateKey)
-          .map((event) => ({ kind: 'event' as const, event, startTime: event.startTime, endTime: event.endTime })),
+        ...events.filter((event) => !isActivityBar(event) && event.date === dateKey)
+          .map((event) => ({ kind: 'event' as const, event, startTime: event.startTime ?? '', endTime: event.endTime ?? '' })),
       ].sort((left, right) => left.startTime.localeCompare(right.startTime) || left.endTime.localeCompare(right.endTime))
       return <section key={dateKey} className="overview-day" aria-label={`${dateKey} ${weekLabels[date.getDay()]}`}
         aria-current={resolved && dateKey === todayKey ? 'date' : undefined}>
         <h3><span>{weekLabels[date.getDay()]}</span><strong>{formatShortDate(date)}</strong></h3>
+        <ActivityBarSegments segments={barSegments} onActivityClick={resolved ? props.onActivityClick : undefined} />
         <div className="overview-day-items">{items.length ? items.map((item) => item.kind === 'course'
           ? <CourseItem key={item.lesson.key} lesson={item.lesson}
             onLessonClick={props.onLessonClick}
             onOneOffClick={props.onOneOffClick}
             readOnly={resolved && !props.onLessonClick && !props.onOneOffClick} />
-          : <EventItem key={item.event.id} event={item.event} />) : <p className="overview-day-empty">無行程</p>}</div>
+          : <EventItem key={item.event.id} event={item.event} />) : barSegments.some(Boolean) ? null
+            : <p className="overview-day-empty">無行程</p>}</div>
       </section>
     })}
   </div></div>

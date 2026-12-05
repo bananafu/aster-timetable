@@ -1,11 +1,14 @@
 import { SCHOOL_LEVELS, type AppDataV8, type TimetableProject } from '../../types'
-import type { AppDataV9, SubjectV9 } from '../../types/v9'
+import type { AppDataV9, CalendarEventV9, SubjectV9 } from '../../types/v9'
 import { normalizeSubjectText } from '../../lib/subjectSearch'
 import { isCompatibleAppDataV8, isSafeAppDataV8Update } from './v8'
 
 const subjectKeys = new Set([
   'id', 'name', 'shortName', 'color', 'applicableSchoolLevels', 'origin', 'projectId', 'timetableId',
 ])
+const eventKeys = new Set(['id', 'projectId', 'teachingUnitId', 'title', 'type', 'date',
+  'startTime', 'endTime', 'endDate', 'allDay', 'location', 'notes', 'color', 'origin',
+  'ownershipStatus', 'timetableId', 'ownershipIssue'])
 const record = (value: unknown): value is Record<string, unknown> => value !== null
   && typeof value === 'object' && !Array.isArray(value)
 const named = (value: unknown): value is string => typeof value === 'string' && value.trim().length > 0
@@ -17,6 +20,32 @@ const date = (value: unknown): value is string => {
 }
 const fiveMinuteTime = (value: unknown): value is string => typeof value === 'string'
   && /^([01]\d|2[0-3]):(00|05|10|15|20|25|30|35|40|45|50|55)$/.test(value)
+const eventTime = (value: unknown): value is string => typeof value === 'string'
+  && /^([01]\d|2[0-3]):[0-5]\d$/.test(value)
+
+/** New Activity fields are checked here; old Event bytes keep their established V8 meaning. */
+function validV9Event(data: AppDataV9, value: CalendarEventV9): boolean {
+  if (!record(value) || Object.keys(value).some((key) => !eventKeys.has(key))) return false
+  if (value.endDate === undefined && value.allDay === undefined) return true
+  if (value.ownershipStatus !== 'resolved' || value.type !== 'activity'
+    || !date(value.date) || (value.endDate !== undefined && !date(value.endDate))
+    || (value.allDay !== undefined && typeof value.allDay !== 'boolean')) return false
+  const endDate = value.endDate ?? value.date
+  const unit = data.teachingUnits.find((item) => item.id === value.teachingUnitId
+    && item.projectId === value.projectId)
+  if (!unit || value.date < unit.startDate || endDate > unit.endDate || endDate < value.date) return false
+  if (value.allDay === true) return value.startTime === undefined && value.endTime === undefined
+  return eventTime(value.startTime) && eventTime(value.endTime)
+    && `${endDate}T${value.endTime}` > `${value.date}T${value.startTime}`
+}
+
+/** Values synthesized for legacy validation never belong to the V9 document. */
+function legacyEventProjection(event: CalendarEventV9): AppDataV8['events'][number] {
+  if (event.endDate === undefined && event.allDay === undefined) return event as AppDataV8['events'][number]
+  const { endDate: _endDate, allDay: _allDay, ...base } = event
+  void _endDate; void _allDay
+  return { ...base, startTime: '00:00', endTime: '23:59' } as AppDataV8['events'][number]
+}
 
 function validPeriods(value: unknown): boolean {
   if (!Array.isArray(value) || !value.length) return false
@@ -146,6 +175,7 @@ export function asV8ValidationProjection(data: AppDataV9): AppDataV8 {
       applicableSchoolLevels: subject.applicableSchoolLevels,
       origin: subject.origin,
     })),
+    events: data.events.map(legacyEventProjection),
   }
 }
 
@@ -300,6 +330,7 @@ export function isCompatibleAppDataV9(value: unknown): value is AppDataV9 {
       || !value.subjects.every(validSubject)) return false
     const data = value as AppDataV9
     if (!validUnsetProjects(data)) return false
+    if (!data.events.every((event) => validV9Event(data, event))) return false
     const timetables = new Map(data.timetables.map((item) => [item.id, item]))
     const subjects = new Map(data.subjects.map((item) => [item.id, item]))
     const names = new Set<string>()

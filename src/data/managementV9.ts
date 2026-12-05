@@ -193,6 +193,7 @@ export function copyProjectV9(data: AppDataV9, input: CopyProjectV8Input, create
     throw new Error('教師課表與科目的複製對應不完整。')
   }
   return safe(data, { ...projected, ...retainUnsetProjectResourcesV9(data, projected), schemaVersion: 9,
+    events: data.events,
     subjects: [...data.subjects, ...sourceSubjects.map((item, index) => ({ ...item,
       id: copiedSubjects[index].id, projectId: newProjectId, timetableId: tableIds.get(item.timetableId)!,
       applicableSchoolLevels: [...item.applicableSchoolLevels] }))] })
@@ -309,6 +310,7 @@ export function deleteEmptyProjectV9(data: AppDataV9, projectId: string, confirm
   }
   const projected = deleteProject(asV8ValidationProjection(data), projectId, confirmed)
   return safe(data, { ...projected, ...retainUnsetProjectResourcesV9(data, projected), schemaVersion: 9,
+    events: data.events,
     activeProjectId: data.activeProjectId !== projectId ? data.activeProjectId
       : data.projects.find((item) => item.id !== projectId && !item.archivedAt)?.id ?? null,
     subjects: data.subjects })

@@ -163,6 +163,7 @@ export function FormalV9Workspace({ data, selection, onProjectChange, onTimetabl
   const [tableDialog, setTableDialog] = useState<TimetableDialog | null>(null)
   const [addChoiceOpen, setAddChoiceOpen] = useState(false)
   const [eventManagerOpen, setEventManagerOpen] = useState(false)
+  const [eventToEditId, setEventToEditId] = useState<string | null>(null)
   const [addChoiceFocus, setAddChoiceFocus] = useState<AddChoiceFocus>(null)
   const [lessonEditor, setLessonEditor] = useState<FormalLessonEditorV9Session | null>(null)
   const [lessonDragIntent, setLessonDragIntent] = useState<LessonDragIntent | null>(null)
@@ -210,8 +211,10 @@ export function FormalV9Workspace({ data, selection, onProjectChange, onTimetabl
   const weekResult = useMemo(() => data ? resolveV9WeekResult(data, readScope, calendarDates)
     : { status: 'invalid-document' as const, value: calendarDates.map((date) => ({ date, lessons: [] })) },
   [calendarDates, data, readScope])
-  const eventResult = useMemo(() => data ? selectV9ResolvedEventsResult(data, readScope)
-    : { status: 'invalid-document' as const, value: [] }, [data, readScope])
+  const eventResult = useMemo(() => data ? selectV9ResolvedEventsResult(data, readScope,
+    undefined, { schoolId: headerSchoolId ?? undefined,
+      teachingUnitId: headerTeachingUnitId ?? undefined })
+    : { status: 'invalid-document' as const, value: [] }, [data, headerSchoolId, headerTeachingUnitId, readScope])
   const headerPatterns = useMemo(() => {
     if (weekResult.status !== 'ready' || !timetable) return []
     const firstDay = toDateKey(weekDays[0])
@@ -242,7 +245,13 @@ export function FormalV9Workspace({ data, selection, onProjectChange, onTimetabl
   }, [headerSchoolId, headerTeachingUnitId, timetable, units, weekResult.status, weekStart])
   const calendarReadStatus: V9ReadStatus = weekResult.status === 'ready' ? eventResult.status : weekResult.status
   const displayDays = useMemo(() => toScheduleDisplayDays(weekResult.value), [weekResult.value])
-  const displayEvents = useMemo(() => toScheduleDisplayEvents(eventResult.value), [eventResult.value])
+  const displayEvents = useMemo(() => toScheduleDisplayEvents(eventResult.value, units),
+    [eventResult.value, units])
+  const openActivityBar = (id: string) => {
+    if (modalOpen || pending || !eventResult.value.some((event) => event.id === id && event.type === 'activity')) return
+    setEventToEditId(id)
+    setEventManagerOpen(true)
+  }
   const displaySchools = useMemo(() => data?.schools.filter((item) => item.projectId === project?.id)
     .map(({ id, name }) => ({ id, name })) ?? [], [data, project?.id])
   const displayUnits = useMemo(() => units.map(({ id, schoolId, name, schoolLevel }) =>
@@ -397,7 +406,7 @@ export function FormalV9Workspace({ data, selection, onProjectChange, onTimetabl
 
   return <div className={`app-shell ${sidebarCollapsed ? 'sidebar-is-collapsed' : ''}`}>
     <Sidebar activePage={activePage} onNavigate={(page) => {
-      if (page === 'events' && !modalOpen) { setEventManagerOpen(true); return }
+      if (page === 'events' && !modalOpen) { setEventToEditId(null); setEventManagerOpen(true); return }
       if (modalOpen || pending) return
       if (page === 'subjects' || page === 'classes') {
         clearFeedback(); setResource({ mode: page, source: 'workspace' })
@@ -444,6 +453,7 @@ export function FormalV9Workspace({ data, selection, onProjectChange, onTimetabl
               onClick={openAddChoice} disabled={!canOpenAddChoice}><Plus size={16} />新增課程</button>}</div>
           <OverviewCalendar mode="resolved" weekStart={weekStart} readStatus={calendarReadStatus}
             days={displayDays} events={displayEvents}
+            onActivityClick={openActivityBar}
             onLessonClick={source.kind === 'formal' && writable
               ? (id, date, overrideId) => openLesson(id, date, overrideId ?? null) : undefined}
             onOneOffClick={source.kind === 'formal' && writable ? (id) => openOneOff(id) : undefined} />
@@ -455,6 +465,7 @@ export function FormalV9Workspace({ data, selection, onProjectChange, onTimetabl
           <MultiSchoolSchedule key={timetable?.id ?? project.id} mode="resolved" weekDays={weekDays}
             projectId={project.id} timetableId={timetable?.id ?? ''}
             readStatus={calendarReadStatus} days={displayDays} events={displayEvents} schools={displaySchools}
+            onActivityClick={openActivityBar}
             teachingUnits={displayUnits} onHeaderTeachingUnitChange={selectHeaderUnit}
             onLessonClick={source.kind === 'formal' && writable
               ? (id, date, overrideId) => openLesson(id, date, overrideId ?? null) : undefined}
@@ -466,6 +477,7 @@ export function FormalV9Workspace({ data, selection, onProjectChange, onTimetabl
     </main>
     {eventManagerOpen && <FormalEventManagerV9 data={data} selection={selection}
       revision={host?.revision ?? 0} events={eventResult.value} port={eventPort}
+      initialEventId={eventToEditId}
       onClose={() => setEventManagerOpen(false)} />}
     {lifecycle && academicPort && <ProjectLifecycleView {...lifecycle} pending={pending} readOnly={!writable} protectDrafts
       onClose={closeLifecycle} renderAcademicSettings={(page) =>
