@@ -3,7 +3,7 @@ import { initializeFreshV9 } from './initializeFreshV9'
 import { createBlankProjectV9, createTeacherTimetableV9 } from './teacherSubjectsV9'
 import { createEventV9, prepareEventDeletionV9, updateEventV9,
   type EventV9DeleteAuthorization } from './eventMutationsV9'
-import { APP_DATA_V9_KEY, V9_ACTIVATION_KEY, V9_AUTO_BACKUP_PREFIX,
+import { APP_DATA_V9_KEY, V9_ACTIVATION_KEY, V9_AUTO_BACKUP_LIMIT, V9_AUTO_BACKUP_PREFIX,
   checkV9WriteEvidence, loadAppDataV9, persistAppDataV9,
   persistAuthorizedEventDeletionV9 } from './storageV9'
 import { inspectFormalRuntime } from '../formalRuntime'
@@ -248,9 +248,9 @@ describe('V9 two-key persistence recovery', () => {
     expect(after.evidence.some((item) => item.key === receipt.preMutationBackup!.key)).toBe(true)
   })
 
-  it('documents that an ordinary temporary copy rotates one older high-risk backup at capacity', async () => {
+  it.each([9, V9_AUTO_BACKUP_LIMIT])('preserves all %i high-risk backups after an ordinary commit', async (count) => {
     const f = await fixture()
-    for (let index = 0; index < 10; index += 1) {
+    for (let index = 0; index < count; index += 1) {
       const loaded = loadAppDataV9(f.storage)
       await persistAppDataV9(f.storage, f.current, f.current, {
         raw: loaded.rawDocument!, metadataRaw: loaded.rawMetadata!,
@@ -258,15 +258,125 @@ describe('V9 two-key persistence recovery', () => {
       }, 'permanently-update-lesson')
     }
     const before = f.autoKeys()
-    expect(before).toHaveLength(10)
+    expect(before).toHaveLength(count)
     const loaded = loadAppDataV9(f.storage)
     await persistAppDataV9(f.storage, f.current, f.next, {
       raw: loaded.rawDocument!, metadataRaw: loaded.rawMetadata!,
       revision: loaded.metadata!.documentRevision,
     })
     const after = f.autoKeys()
-    expect(after).toHaveLength(9)
-    expect(before.filter((key) => !after.includes(key))).toHaveLength(1)
+    expect(after).toEqual(before)
+    expect(await checkV9WriteEvidence(f.storage, JSON.stringify(f.next),
+      f.storage.getItem(V9_ACTIVATION_KEY)!)).toBe(true)
+  })
+
+  it('retains the eleventh transaction backup and all ten older copies on unknown write state', async () => {
+    const f = await fixture()
+    for (let index = 0; index < V9_AUTO_BACKUP_LIMIT; index += 1) {
+      const loaded = loadAppDataV9(f.storage)
+      await persistAppDataV9(f.storage, f.current, f.current, {
+        raw: loaded.rawDocument!, metadataRaw: loaded.rawMetadata!,
+        revision: loaded.metadata!.documentRevision,
+      }, 'permanently-update-lesson')
+    }
+    const before = f.autoKeys()
+    const loaded = loadAppDataV9(f.storage)
+    const expected = { raw: loaded.rawDocument!, metadataRaw: loaded.rawMetadata!,
+      revision: loaded.metadata!.documentRevision }
+    const write = f.storage.setItem.getMockImplementation()!
+    f.storage.setItem.mockImplementation((key, value) => {
+      if (key === V9_ACTIVATION_KEY) {
+        f.storage.values.set(APP_DATA_V9_KEY, `${value}unknown`)
+        throw new Error('unknown-state')
+      }
+      write(key, value)
+    })
+    await expect(persistAppDataV9(f.storage, f.current, f.next, expected))
+      .rejects.toMatchObject({ code: 'post-write-state-unknown' })
+    expect(f.autoKeys()).toHaveLength(V9_AUTO_BACKUP_LIMIT + 1)
+    expect(before.every((key) => f.autoKeys().includes(key))).toBe(true)
+    expect(await inspectFormalRuntime(f.storage)).toMatchObject({ runtime: 'blocked-v9' })
+    const recovery = await inspectFormalV9Recovery(f.storage)
+    expect(recovery.evidence.filter(({ key }) => key.startsWith(V9_AUTO_BACKUP_PREFIX)))
+      .toHaveLength(V9_AUTO_BACKUP_LIMIT + 1)
+  })
+
+  it('does not rotate any of ten backups when rollback fails at capacity', async () => {
+    const f = await fixture()
+    for (let index = 0; index < V9_AUTO_BACKUP_LIMIT; index += 1) {
+      const loaded = loadAppDataV9(f.storage)
+      await persistAppDataV9(f.storage, f.current, f.current, {
+        raw: loaded.rawDocument!, metadataRaw: loaded.rawMetadata!,
+        revision: loaded.metadata!.documentRevision,
+      }, 'permanently-update-lesson')
+    }
+    const before = f.autoKeys()
+    const loaded = loadAppDataV9(f.storage)
+    const expected = { raw: loaded.rawDocument!, metadataRaw: loaded.rawMetadata!,
+      revision: loaded.metadata!.documentRevision }
+    const write = f.storage.setItem.getMockImplementation()!
+    let documentWrites = 0
+    f.storage.setItem.mockImplementation((key, value) => {
+      if (key === V9_ACTIVATION_KEY) throw new Error('activation-denied')
+      if (key === APP_DATA_V9_KEY && ++documentWrites === 2) throw new Error('rollback-denied')
+      write(key, value)
+    })
+    await expect(persistAppDataV9(f.storage, f.current, f.next, expected))
+      .rejects.toMatchObject({ code: 'rollback-failure' })
+    expect(f.autoKeys()).toHaveLength(V9_AUTO_BACKUP_LIMIT + 1)
+    expect(before.every((key) => f.autoKeys().includes(key))).toBe(true)
+    expect(JSON.parse(f.storage.getItem(f.autoKeys().at(-1)!)!)).toMatchObject({
+      operation: 'ordinary-update', revision: expected.revision, rawDocument: expected.raw,
+    })
+    expect(await inspectFormalRuntime(f.storage)).toMatchObject({ runtime: 'blocked-v9' })
+  })
+
+  it('keeps the committed receipt when ordinary backup cleanup fails', async () => {
+    const f = await fixture()
+    const remove = f.storage.removeItem.getMockImplementation()!
+    f.storage.removeItem.mockImplementation((key) => {
+      if (key.startsWith(V9_AUTO_BACKUP_PREFIX)) throw new Error('cleanup-denied')
+      remove(key)
+    })
+    const receipt = await persistAppDataV9(f.storage, f.current, f.next, f.expected)
+    expect(receipt.revision).toBe(f.expected.revision + 1)
+    expect(f.autoKeys()).toHaveLength(1)
+    expect(await checkV9WriteEvidence(f.storage, receipt.raw,
+      f.storage.getItem(V9_ACTIVATION_KEY)!)).toBe(true)
+    expect((await inspectFormalV9Recovery(f.storage)).evidence
+      .some(({ key }) => key === f.autoKeys()[0])).toBe(true)
+  })
+
+  it('serializes competing tabs at capacity before rotating the high-risk pool', async () => {
+    const f = await fixture()
+    for (let index = 0; index < V9_AUTO_BACKUP_LIMIT; index += 1) {
+      const loaded = loadAppDataV9(f.storage)
+      await persistAppDataV9(f.storage, f.current, f.current, {
+        raw: loaded.rawDocument!, metadataRaw: loaded.rawMetadata!,
+        revision: loaded.metadata!.documentRevision,
+      }, 'permanently-update-lesson')
+    }
+    const before = f.autoKeys()
+    const loaded = loadAppDataV9(f.storage)
+    const expected = { raw: loaded.rawDocument!, metadataRaw: loaded.rawMetadata!,
+      revision: loaded.metadata!.documentRevision }
+    let tail: Promise<unknown> = Promise.resolve()
+    vi.stubGlobal('navigator', { locks: { request: (_name: string, _options: unknown,
+      operation: (lock: object) => Promise<unknown>) => {
+      const result = tail.then(() => operation({}))
+      tail = result.then(() => undefined, () => undefined)
+      return result
+    } } })
+    const first = persistAppDataV9(f.storage, f.current, f.next, expected,
+      'permanently-update-lesson')
+    const stale = persistAppDataV9(f.storage, f.current, f.next, expected)
+    const receipt = await first
+    await expect(stale).rejects.toMatchObject({ code: 'activation-conflict' })
+    expect(f.autoKeys()).toHaveLength(V9_AUTO_BACKUP_LIMIT)
+    expect(f.autoKeys()).toContain(receipt.preMutationBackup!.key)
+    expect(before.filter((key) => !f.autoKeys().includes(key))).toHaveLength(1)
+    expect(await checkV9WriteEvidence(f.storage, receipt.raw,
+      f.storage.getItem(V9_ACTIVATION_KEY)!)).toBe(true)
   })
 })
 

@@ -307,7 +307,7 @@ describe('V9 high-risk pre-mutation backup inside the existing transaction', () 
     }
     expect(autoKeys()).toHaveLength(3)
   })
-  it('rotates only automatic backups after the new record is readable; protects activation and manual JSON', async () => {
+  it('rotates the oldest automatic backup after commit; protects activation and manual JSON', async () => {
     const { storage, document, expected, autoKeys, activated } = await ready()
     vi.useFakeTimers()
     vi.setSystemTime(new Date('2026-10-30T00:00:00.000Z'))
@@ -344,7 +344,7 @@ describe('V9 high-risk pre-mutation backup inside the existing transaction', () 
     expect(autoKeys()).toEqual(existing)
     expect(storage.getItem(APP_DATA_V9_KEY)).toBe(before.raw)
   })
-  it('cleans up the uncommitted new backup when rotation fails, leaving ten older copies', async () => {
+  it('keeps a committed receipt and its backup when rotation cleanup fails', async () => {
     const { storage, document, expected, autoKeys, activated } = await ready()
     for (let index = 0; index < V9_AUTO_BACKUP_LIMIT; index++) {
       await persistAppDataV9(storage, document, document, expected(), 'delete-recurring-lesson')
@@ -355,12 +355,33 @@ describe('V9 high-risk pre-mutation backup inside the existing transaction', () 
       if (existing.includes(key)) throw new Error('rotation denied')
       storage.values.delete(key)
     })
-    await expect(persistAppDataV9(storage, document, document, before, 'permanently-end-lesson'))
-      .rejects.toMatchObject({ code: 'backup-rotation-failure' })
-    expect(autoKeys()).toEqual(existing)
+    const receipt = await persistAppDataV9(storage, document, document, before, 'permanently-end-lesson')
+    expect(autoKeys()).toEqual([...existing, receipt.preMutationBackup!.key])
     expect(storage.getItem(activated.backupKey)).not.toBeNull()
     expect(storage.getItem(APP_DATA_V9_KEY)).toBe(before.raw)
-    expect(storage.getItem(V9_ACTIVATION_KEY)).toBe(before.metadataRaw)
+    expect(JSON.parse(storage.getItem(V9_ACTIVATION_KEY)!).documentRevision).toBe(before.revision + 1)
+    expect(await checkV9WriteEvidence(storage, receipt.raw, storage.getItem(V9_ACTIVATION_KEY)!)).toBe(true)
+  })
+  it('reduces an earlier committed over-limit pool after an ordinary backup is removed', async () => {
+    const { storage, document, expected, autoKeys } = await ready()
+    for (let index = 0; index < V9_AUTO_BACKUP_LIMIT; index++) {
+      await persistAppDataV9(storage, document, document, expected(), 'delete-recurring-lesson')
+    }
+    const remove = storage.removeItem.getMockImplementation()!
+    storage.removeItem.mockImplementation((key) => {
+      if (key.startsWith(V9_AUTO_BACKUP_PREFIX)) throw new Error('rotation-denied')
+      remove(key)
+    })
+    const committed = await persistAppDataV9(storage, document, document, expected(),
+      'permanently-update-lesson')
+    const overLimit = autoKeys()
+    expect(overLimit).toHaveLength(V9_AUTO_BACKUP_LIMIT + 1)
+    storage.removeItem.mockImplementation(remove)
+    const ordinary = await persistAppDataV9(storage, document, document, expected())
+    expect(ordinary.preMutationBackup).toBeUndefined()
+    expect(autoKeys()).toHaveLength(V9_AUTO_BACKUP_LIMIT)
+    expect(autoKeys()).toContain(committed.preMutationBackup!.key)
+    expect(overLimit.filter((key) => !autoKeys().includes(key))).toHaveLength(1)
   })
   it('reduces a valid over-limit automatic pool to ten without touching protected records', async () => {
     const { storage, document, expected, autoKeys, activated } = await ready()

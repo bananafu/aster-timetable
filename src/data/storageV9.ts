@@ -297,7 +297,6 @@ async function writePreMutationBackup(storage: AutoBackupStorage, expected: {
   raw: string; revision: number; digest: `sha256:${string}` }, operation: V9BackupOperation,
   mutationAttemptId: string,
 ): Promise<V9PreMutationBackupEvidence> {
-  const existing: Array<{ key: string; record: V9PreMutationBackup }> = []
   for (let index = 0; index < storage.length; index++) {
     const key = storage.key(index)
     if (!key?.startsWith(V9_AUTO_BACKUP_PREFIX)) continue
@@ -306,7 +305,6 @@ async function writePreMutationBackup(storage: AutoBackupStorage, expected: {
     catch { throw new V9PersistenceError('backup-readback-failure') }
     const parsed = raw && await verifiedAutoBackup(raw, key)
     if (!parsed) throw new V9PersistenceError('backup-readback-failure')
-    existing.push({ key, record: parsed })
   }
   const key = `${V9_AUTO_BACKUP_PREFIX}${mutationAttemptId}`
   try { if (storage.getItem(key) !== null) throw new V9PersistenceError('backup-failure') }
@@ -325,20 +323,40 @@ async function writePreMutationBackup(storage: AutoBackupStorage, expected: {
     discardUncommitted()
     throw new V9PersistenceError('backup-readback-failure')
   }
-  const oldest = [...existing]
-    .sort((left, right) => left.record.createdAt.localeCompare(right.record.createdAt)
-      || left.key.localeCompare(right.key))
-  for (const item of oldest.slice(0, Math.max(0, oldest.length + 1 - V9_AUTO_BACKUP_LIMIT))) {
-    try {
-      storage.removeItem(item.key)
-      if (storage.getItem(item.key) !== null) throw new Error('backup rotation readback failed')
-    } catch {
-      discardUncommitted()
-      throw new V9PersistenceError('backup-rotation-failure')
-    }
-  }
   return { key, mutationAttemptId, operation, revision: backup.revision,
     digest: backup.digest, rawDocument: backup.rawDocument }
+}
+
+/** Rotate only after commit; copies from this revision may still be unfinished evidence. */
+async function rotateCommittedAutoBackups(storage: AutoBackupStorage, currentKey: string,
+  previousRevision: number): Promise<void> {
+  try {
+    const keys: string[] = []
+    for (let index = 0; index < storage.length; index += 1) {
+      const key = storage.key(index)
+      if (key?.startsWith(V9_AUTO_BACKUP_PREFIX)) keys.push(key)
+    }
+    if (keys.length <= V9_AUTO_BACKUP_LIMIT) return
+    const backups: Array<{ key: string; record: V9PreMutationBackup }> = []
+    for (const key of keys) {
+      const raw = storage.getItem(key)
+      const record = raw && await verifiedAutoBackup(raw, key)
+      if (!record) return
+      backups.push({ key, record })
+    }
+    let excess = backups.length - V9_AUTO_BACKUP_LIMIT
+    if (excess <= 0) return
+    const eligible = backups.filter(({ key, record }) => key !== currentKey
+      && record.revision < previousRevision)
+      .sort((left, right) => left.record.createdAt.localeCompare(right.record.createdAt)
+        || left.key.localeCompare(right.key))
+    for (const { key } of eligible) {
+      if (excess <= 0) break
+      storage.removeItem(key)
+      if (storage.getItem(key) !== null) return
+      excess -= 1
+    }
+  } catch { /* A committed receipt remains valid; retain evidence if cleanup cannot be verified. */ }
 }
 async function hasPreMutationBackupEvidence(storage: Pick<Storage, 'getItem'>,
   evidence: V9PreMutationBackupEvidence): Promise<boolean> {
@@ -417,10 +435,20 @@ async function persistConfirmedV9Raw(storage: Pick<Storage, 'getItem' | 'setItem
         throw new V9PersistenceError('backup-failure')
       }
       const discardOrdinaryBackup = () => {
-        if (highRiskOperation) return
+        if (highRiskOperation) return false
         try {
           if (storage.getItem(preMutationBackup.key) !== null) storage.removeItem(preMutationBackup.key)
+          return storage.getItem(preMutationBackup.key) === null
         } catch { /* A retained verified backup is safer than a failed cleanup. */ }
+        return false
+      }
+      const finishCommittedBackup = async () => {
+        if (highRiskOperation) {
+          await rotateCommittedAutoBackups(storage, preMutationBackup.key, expected.revision)
+        } else if (discardOrdinaryBackup()) {
+          // A prior committed write may have left an over-limit pool after cleanup failed.
+          await rotateCommittedAutoBackups(storage, preMutationBackup.key, expected.revision)
+        }
       }
       if (!(await checkV9WriteEvidence(storage, expected.raw, expected.metadataRaw))) {
         throw new V9PersistenceError('activation-conflict')
@@ -465,7 +493,7 @@ async function persistConfirmedV9Raw(storage: Pick<Storage, 'getItem' | 'setItem
         } catch { throw new V9PersistenceError('post-write-state-unknown') }
         if (storedDocument === raw && storedMetadata === updatedRaw) {
           if (await checkV9WriteEvidence(storage, raw, updatedRaw)) {
-            discardOrdinaryBackup()
+            await finishCommittedBackup()
             return receipt
           }
           throw new V9PersistenceError('post-write-state-unknown')
@@ -490,7 +518,7 @@ async function persistConfirmedV9Raw(storage: Pick<Storage, 'getItem' | 'setItem
         if (cause instanceof V9PersistenceError) throw cause
         throw new V9PersistenceError('post-write-state-unknown')
       }
-      discardOrdinaryBackup()
+      await finishCommittedBackup()
       return receipt
     })
   } catch (cause) {
