@@ -4,6 +4,7 @@ import { APP_DATA_V9_KEY, FORMAL_V9_FIXTURE_IDS, createFormalV9BrowserFixture,
   seedFormalV9SwapPartner,
   test } from './fixtures/formalV9'
 import { readFile } from 'node:fs/promises'
+import { seedFormalV10Teaching } from './fixtures/formalV10Teaching'
 
 test('V10 Formal Activity writes real V10 bytes, reloads and blocks changed V9 source',
   async ({ browser, formalPage: page }) => {
@@ -125,28 +126,13 @@ test('V10 progress collections survive an existing Formal Activity operation',
   async ({ browser, formalPage: page }) => {
     await proveBrowserContextIsolation(browser, page)
     await initializeFormalV9ThroughProductionEntry(page)
-    await createFormalV9BrowserFixture(page)
-    await page.evaluate(async (ids) => {
+    await createFormalV9BrowserFixture(page, { anchorDate: '2026-10-19', anchorPattern: 'A' })
+    await page.evaluate(async () => {
       const moduleUrl = '/aster-timetable/src/data/storageV10.ts'
       const storage = await import(moduleUrl)
       await storage.activateV10FromV9(localStorage)
-      const loaded = await storage.checkV10Evidence(localStorage)
-      if (!loaded.document || !loaded.raw || !loaded.metadataRaw || !loaded.metadata) throw new Error('v10-not-ready')
-      const scope = { projectId: ids.project, timetableId: ids.timetable,
-        teachingUnitId: ids.teachingUnit, classId: ids.schoolClass, subjectId: ids.subject }
-      const at = '2026-10-20T01:00:00.000Z'
-      const lesson = { kind: 'recurring', lessonId: ids.recurringLesson, occurrenceDate: '2026-10-19' }
-      const next = { ...loaded.document,
-        unitProgressStates: [{ id: '123e4567-e89b-42d3-a456-426614174121', ...scope,
-          chapter: '第一章', unit: '一', status: 'in-progress', createdAt: at, updatedAt: at }],
-        teachingSessions: [{ id: '123e4567-e89b-42d3-a456-426614174122', ...scope,
-          date: '2026-10-19', lesson, originalLesson: lesson,
-          chapter: '第一章', unit: '一', content: '第一堂', note: '',
-          status: 'active', createdAt: at, updatedAt: at, history: [] }],
-      }
-      await storage.persistAppDataV10(localStorage, loaded.document, next,
-        { raw: loaded.raw, metadataRaw: loaded.metadataRaw, revision: loaded.metadata.revision })
-    }, FORMAL_V9_FIXTURE_IDS)
+    })
+    await seedFormalV10Teaching(page, '2026-10-19')
     await page.reload({ waitUntil: 'domcontentloaded' })
     await page.getByRole('button', { name: '會議與活動' }).click()
     const dialog = page.getByRole('dialog', { name: '會議與活動' })

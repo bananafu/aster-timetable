@@ -9,13 +9,15 @@ import { isCompatibleAppDataV10, isSafeAppDataV10Update } from './validators/v10
 import { withV8StorageLock } from './v8Coordination'
 import { APP_DATA_V10_KEY, V10_ACTIVATION_KEY, V10_BACKUP_PREFIX } from './v10Keys'
 import type { AppDataV10 } from '../types/v10'
+import { applyTeachingMutationV10, prepareTeachingSessionDeletionV10,
+  type TeachingMutationV10, type TeachingSessionDeleteAuthorizationV10 } from './teachingMutationsV10'
 
 export { APP_DATA_V10_KEY, V10_ACTIVATION_KEY, V10_BACKUP_PREFIX } from './v10Keys'
 
 type Digest = `sha256:${string}`
 type Store = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
 type EnumerableStore = Store & Pick<Storage, 'key' | 'length'>
-export type V10Operation = 'migration' | 'ordinary-update' | 'import-json' | 'delete-event'
+export type V10Operation = 'migration' | 'ordinary-update' | 'import-json' | 'delete-event' | 'delete-teaching-session'
   | V9HighRiskOperation
 export interface V10Evidence {
   kind: 'v10-transaction-evidence'
@@ -88,7 +90,7 @@ export function parseV10ActivationRaw(raw: string): V10Activation {
 export function parseV10EvidenceRaw(raw: string, meta: V10Activation): V10Evidence {
   const value: unknown = JSON.parse(raw)
   if (!object(value) || Object.keys(value).length !== 10 || value.kind !== 'v10-transaction-evidence'
-    || value.attemptId !== meta.attemptId || !['migration', 'ordinary-update', 'import-json', 'delete-event',
+    || value.attemptId !== meta.attemptId || !['migration', 'ordinary-update', 'import-json', 'delete-event', 'delete-teaching-session',
       'delete-recurring-lesson', 'permanently-update-lesson', 'permanently-end-lesson',
       'permanently-swap-lessons', 'delete-one-off-lesson', 'delete-project', 'delete-timetable'].includes(String(value.operation))
     || typeof value.sourceV9Raw !== 'string' || typeof value.sourceV9ActivationRaw !== 'string'
@@ -267,14 +269,17 @@ async function rotateCommittedV10Backups(storage: EnumerableStore): Promise<void
   }
 }
 
-async function persistV10Raw(storage: EnumerableStore, current: AppDataV10, nextRaw: string,
+async function persistV10Raw(storage: EnumerableStore, current: AppDataV10,
+  candidate: string | ((current: AppDataV10) => AppDataV10),
   expected: V10Expected, operation: V10Operation): Promise<V10Receipt> {
   return withV8StorageLock(async () => {
     const loaded = await checkV10Evidence(storage)
     if (loaded.status !== 'active' || !loaded.raw || !loaded.metadataRaw || !loaded.metadata
       || loaded.raw !== expected.raw || loaded.metadataRaw !== expected.metadataRaw
       || loaded.metadata.revision !== expected.revision
-      || JSON.stringify(current) !== expected.raw) throw new V10PersistenceError('stale-snapshot')
+      || JSON.stringify(current) !== JSON.stringify(loaded.document)) throw new V10PersistenceError('stale-snapshot')
+    // Domain commands are rebuilt against the verified source inside the same Web Lock.
+    const nextRaw = typeof candidate === 'string' ? candidate : JSON.stringify(candidate(loaded.document!))
     const next = parseAppDataV10Raw(nextRaw)
     if (operation === 'ordinary-update' && !isSafeAppDataV10Update(current, next)) {
       throw new V10PersistenceError('unsafe-update')
@@ -288,7 +293,9 @@ async function persistV10Raw(storage: EnumerableStore, current: AppDataV10, next
       previousRaw: expected.raw, previousMetadataRaw: expected.metadataRaw,
       nextRaw, nextDigest, createdAt: new Date().toISOString() }
     await verifiedWrite(storage, evidenceKey, JSON.stringify(evidence), 'backup-failure')
-    if ((await checkV10Evidence(storage)).status !== 'active') throw new V10PersistenceError('source-changed')
+    const beforeWrite = await checkV10Evidence(storage)
+    if (beforeWrite.status !== 'active' || beforeWrite.raw !== expected.raw
+      || beforeWrite.metadataRaw !== expected.metadataRaw) throw new V10PersistenceError('source-changed')
     const updated: V10Activation = { ...loaded.metadata, status: 'preparing', attemptId, evidenceKey,
       documentDigest: nextDigest, revision: expected.revision + 1, updatedAt: evidence.createdAt }
     await verifiedWrite(storage, V10_ACTIVATION_KEY, JSON.stringify(updated), 'activation-failure')
@@ -299,7 +306,9 @@ async function persistV10Raw(storage: EnumerableStore, current: AppDataV10, next
     await verifiedWrite(storage, APP_DATA_V10_KEY, nextRaw, 'write-failure')
     const activeRaw = JSON.stringify({ ...updated, status: 'active' })
     await verifiedWrite(storage, V10_ACTIVATION_KEY, activeRaw, 'activation-failure')
-    if ((await checkV10Evidence(storage)).status !== 'active') throw new V10PersistenceError('readback-failure')
+    const readback = await checkV10Evidence(storage)
+    if (readback.status !== 'active' || readback.raw !== nextRaw || readback.metadataRaw !== activeRaw
+      || readback.metadata?.attemptId !== attemptId) throw new V10PersistenceError('readback-failure')
     try { await rotateCommittedV10Backups(storage) }
     catch { /* A committed receipt is never downgraded by best-effort rotation. */ }
     return { raw: nextRaw, digest: nextDigest, revision: updated.revision, attemptId,
@@ -308,10 +317,31 @@ async function persistV10Raw(storage: EnumerableStore, current: AppDataV10, next
 }
 
 export async function persistAppDataV10(storage: EnumerableStore, current: AppDataV10, next: AppDataV10,
-  expected: V10Expected, operation: Exclude<V10Operation, 'migration' | 'import-json' | 'delete-event'> = 'ordinary-update') {
+  expected: V10Expected, operation: Exclude<V10Operation, 'migration' | 'import-json' | 'delete-event' | 'delete-teaching-session'> = 'ordinary-update') {
   if (!isCompatibleAppDataV10(current) || !isCompatibleAppDataV10(next)) throw new V10PersistenceError('invalid-document')
+  if (JSON.stringify([current.unitProgressStates, current.teachingSessions])
+    !== JSON.stringify([next.unitProgressStates, next.teachingSessions])) {
+    throw new V10PersistenceError('use-teaching-command-route')
+  }
   if (!isSafeAppDataV10Update(current, next)) throw new V10PersistenceError('unsafe-update')
   return persistV10Raw(storage, current, JSON.stringify(next), expected, operation)
+}
+
+/** Native V10 Domain route; no V9 projection or caller-supplied candidate is accepted. */
+export async function persistTeachingMutationV10(storage: EnumerableStore, current: AppDataV10,
+  command: TeachingMutationV10, expected: V10Expected) {
+  const captured = structuredClone(command)
+  return persistV10Raw(storage, current,
+    (verified) => applyTeachingMutationV10(verified, captured, expected.revision), expected, 'ordinary-update')
+}
+
+/** Independent deletion authority. Exact one-row difference is built and checked before backup. */
+export async function persistTeachingSessionDeletionV10(storage: EnumerableStore, current: AppDataV10,
+  authorization: TeachingSessionDeleteAuthorizationV10, expected: V10Expected) {
+  const captured = structuredClone(authorization)
+  return persistV10Raw(storage, current,
+    (verified) => prepareTeachingSessionDeletionV10(verified, captured, expected.revision),
+    expected, 'delete-teaching-session')
 }
 
 export async function persistAuthorizedEventDeletionV10(storage: EnumerableStore, current: AppDataV10,

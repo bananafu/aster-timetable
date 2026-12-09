@@ -1,6 +1,7 @@
 import type { AppDataV9 } from '../../types/v9'
 import type { AppDataV10, TeachingSessionLessonRefV10 } from '../../types/v10'
 import { isCompatibleAppDataV9, isSafeAppDataV9Update } from './v9'
+import { sameLessonRef, teachingCandidates } from '../teachingRelationsV10'
 
 const obj = (value: unknown): value is Record<string, unknown> => value !== null
   && typeof value === 'object' && !Array.isArray(value)
@@ -39,18 +40,25 @@ function owned(data: AppDataV10, row: Record<string, unknown>) {
 function lessonRef(data: AppDataV10, row: Record<string, unknown>, value: unknown): value is TeachingSessionLessonRefV10 {
   if (!obj(value) || !keys(value, lessonKeys) || !date(value.occurrenceDate)
     || !named(value.lessonId) || (value.overrideId !== undefined && !named(value.overrideId))) return false
+  const unit = data.teachingUnits.find((item) => item.id === row.teachingUnitId)
+  if (!unit || value.occurrenceDate < unit.startDate || value.occurrenceDate > unit.endDate) return false
+  const override = value.overrideId === undefined ? undefined : data.overrides.find((item) =>
+    item.id === value.overrideId && item.projectId === row.projectId && item.timetableId === row.timetableId
+    && item.teachingUnitId === row.teachingUnitId && item.date === value.occurrenceDate
+    && item.originalLessonId === value.lessonId)
+  if (value.overrideId !== undefined && !override) return false
   if (value.kind === 'recurring') {
     const match = data.recurringLessons.find((item) => item.id === value.lessonId)
-    if (!match || !scopeKeys.every((key) => match[key] === row[key])
+    if (!match || !scopeKeys.every((key) => (override?.action === 'replace' && (key === 'classId' || key === 'subjectId')
+      ? override.replacement?.[key] : match[key]) === row[key])
       || value.occurrenceDate < match.effectiveStart
       || (match.effectiveEnd && value.occurrenceDate > match.effectiveEnd)) return false
   } else if (value.kind === 'one-off') {
     const match = data.oneOffLessons.find((item) => item.id === value.lessonId)
     if (!match || !scopeKeys.every((key) => match[key] === row[key])
-      || match.date !== value.occurrenceDate) return false
+      || match.date !== value.occurrenceDate || value.overrideId !== undefined) return false
   } else return false
-  return value.overrideId === undefined || data.overrides.some((item) => item.id === value.overrideId
-    && item.projectId === row.projectId && item.timetableId === row.timetableId)
+  return true
 }
 
 export function isCompatibleAppDataV10(value: unknown): value is AppDataV10 {
@@ -65,11 +73,12 @@ export function isCompatibleAppDataV10(value: unknown): value is AppDataV10 {
       ...data.subjects, ...data.teachingUnitSubjects, ...data.classes, ...data.recurringLessons,
       ...data.oneOffLessons, ...data.events, ...data.overrides, ...data.teachingProgress,
       ...data.migrationWarnings].map((item) => item.id))
+    data.recurringLessons.forEach((item) => ids.add(item.seriesId))
     const stateScopes = new Set<string>()
     for (const state of data.unitProgressStates) {
       if (!obj(state) || !keys(state, stateKeys) || !uuid(state.id) || ids.has(state.id)
         || !owned(data, state) || !named(state.chapter) || !named(state.unit)
-        || !['not-started', 'in-progress', 'completed'].includes(String(state.status))
+        || typeof state.status !== 'string' || !['not-started', 'in-progress', 'completed'].includes(state.status)
         || !instant(state.createdAt) || !instant(state.updatedAt) || state.createdAt > state.updatedAt) return false
       const scope = JSON.stringify([...scopeKeys.map((key) => state[key]), state.chapter, state.unit])
       if (stateScopes.has(scope)) return false
@@ -82,7 +91,7 @@ export function isCompatibleAppDataV10(value: unknown): value is AppDataV10 {
         || !lessonRef(data, session, session.originalLesson)
         || typeof session.chapter !== 'string' || typeof session.unit !== 'string'
         || !named(session.content) || typeof session.note !== 'string'
-        || !['active', 'cancelled'].includes(String(session.status))
+        || typeof session.status !== 'string' || !['active', 'cancelled'].includes(session.status)
         || !instant(session.createdAt) || !instant(session.updatedAt)
         || session.createdAt > session.updatedAt || !Array.isArray(session.history)) return false
       const unit = data.teachingUnits.find((item) => item.id === session.teachingUnitId)!
@@ -91,12 +100,16 @@ export function isCompatibleAppDataV10(value: unknown): value is AppDataV10 {
         session.lesson.lessonId, session.lesson.occurrenceDate, session.lesson.overrideId ?? null])
       if (sessionInstances.has(instance)) return false
       sessionInstances.add(instance)
+      let previousAt = session.createdAt
       for (const entry of session.history) {
         if (!obj(entry) || !keys(entry, historyKeys) || !instant(entry.at)
-          || !['edit', 'cancel', 'restore', 'relink'].includes(String(entry.action))
-          || entry.at < session.createdAt || entry.at > session.updatedAt
+          || typeof entry.action !== 'string' || !['edit', 'cancel', 'restore', 'relink'].includes(entry.action)
+          || entry.at <= previousAt || entry.at > session.updatedAt
           || (entry.previousLesson !== undefined && !lessonRef(data, session, entry.previousLesson))
           || (entry.nextLesson !== undefined && !lessonRef(data, session, entry.nextLesson))) return false
+        if (entry.action === 'relink' ? !entry.previousLesson || !entry.nextLesson
+          : entry.previousLesson !== undefined || entry.nextLesson !== undefined) return false
+        previousAt = entry.at
       }
       ids.add(session.id)
     }
@@ -123,6 +136,8 @@ export function isSafeAppDataV10Update(current: AppDataV10, next: AppDataV10): b
       continue
     }
     if (JSON.stringify(previous) === JSON.stringify(state)) continue
+    if (current.projects.find((item) => item.id === state.projectId)?.archivedAt
+      || next.projects.find((item) => item.id === state.projectId)?.archivedAt) return false
     if (JSON.stringify([previous.projectId, previous.timetableId, previous.teachingUnitId,
       previous.classId, previous.subjectId, previous.chapter, previous.unit, previous.createdAt])
       !== JSON.stringify([state.projectId, state.timetableId, state.teachingUnitId,
@@ -137,10 +152,14 @@ export function isSafeAppDataV10Update(current: AppDataV10, next: AppDataV10): b
     if (!previous) {
       if (session.status !== 'active' || session.history.length !== 0
         || session.createdAt !== session.updatedAt
+        || !sameLessonRef(session.lesson, session.originalLesson)
+        || !teachingCandidates(next, session, session.date).some((item) => sameLessonRef(item.lesson, session.lesson))
         || next.projects.find((item) => item.id === session.projectId)?.archivedAt) return false
       continue
     }
     if (JSON.stringify(previous) === JSON.stringify(session)) continue
+    if (current.projects.find((item) => item.id === session.projectId)?.archivedAt
+      || next.projects.find((item) => item.id === session.projectId)?.archivedAt) return false
     if (JSON.stringify([previous.projectId, previous.timetableId, previous.teachingUnitId,
       previous.classId, previous.subjectId, previous.originalLesson, previous.createdAt])
       !== JSON.stringify([session.projectId, session.timetableId, session.teachingUnitId,
@@ -150,6 +169,13 @@ export function isSafeAppDataV10Update(current: AppDataV10, next: AppDataV10): b
       || session.history.length !== previous.history.length + 1
       || session.history.at(-1)?.at !== session.updatedAt) return false
     const action = session.history.at(-1)!
+    if (action.action === 'relink') {
+      const ref = session.lesson
+      const override = next.overrides.find((item) => item.id === ref.overrideId)
+      const candidateDate = override?.action === 'move' ? override.target!.date : ref.occurrenceDate
+      if (!teachingCandidates(next, session, candidateDate)
+        .some((item) => sameLessonRef(item.lesson, ref)) || sameLessonRef(previous.lesson, ref)) return false
+    }
     if (action.action === 'cancel' && (previous.status !== 'active' || session.status !== 'cancelled')) return false
     if (action.action === 'restore' && (previous.status !== 'cancelled' || session.status !== 'active')) return false
     if (action.action === 'relink' && (previous.status !== session.status

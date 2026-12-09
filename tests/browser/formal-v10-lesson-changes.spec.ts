@@ -3,6 +3,7 @@ import { APP_DATA_V9_KEY, FORMAL_V9_FIXTURE_IDS, createFormalV9BrowserFixture,
   dateKeyAtStartOfBrowserWeek, expect, initializeFormalV9ThroughProductionEntry,
   openOneOffDraft, proveBrowserContextIsolation, seedFormalV9BoundaryMatrix,
   seedFormalV9SwapPartner, test } from './fixtures/formalV9'
+import { seedFormalV10Teaching } from './fixtures/formalV10Teaching'
 
 function addDays(key: string, days: number) {
   const date = new Date(`${key}T12:00:00`)
@@ -48,25 +49,7 @@ test('V10 cancel and revoke use verified receipts; a make-up lesson survives rel
     const monday = dateKeyAtStartOfBrowserWeek(0)
     const fixture = await createFormalV9BrowserFixture(page, { anchorDate: monday, anchorPattern: 'A' })
     const source = await activate(page)
-    await page.evaluate(async ({ ids, date }) => {
-      const storage = await import('/aster-timetable/src/data/storageV10.ts')
-      const current = await storage.checkV10Evidence(localStorage)
-      if (!current.document || !current.raw || !current.metadataRaw || !current.metadata) throw new Error('v10-not-ready')
-      const scope = { projectId: ids.project, timetableId: ids.timetable,
-        teachingUnitId: ids.teachingUnit, classId: ids.schoolClass, subjectId: ids.subject }
-      const lesson = { kind: 'recurring', lessonId: ids.recurringLesson, occurrenceDate: date }
-      const at = '2026-12-01T01:00:00.000Z'
-      const next = { ...current.document,
-        unitProgressStates: [{ id: '123e4567-e89b-42d3-a456-426614174121', ...scope,
-          chapter: '第一章', unit: '一', status: 'in-progress', createdAt: at, updatedAt: at }],
-        teachingSessions: [{ id: '123e4567-e89b-42d3-a456-426614174122', ...scope,
-          date, lesson, originalLesson: lesson, chapter: '第一章', unit: '一',
-          content: '第一堂', note: '', status: 'active', createdAt: at, updatedAt: at, history: [] }],
-      }
-      await storage.persistAppDataV10(localStorage, current.document, next, {
-        raw: current.raw, metadataRaw: current.metadataRaw, revision: current.metadata.revision,
-      })
-    }, { ids: FORMAL_V9_FIXTURE_IDS, date: monday })
+    await seedFormalV10Teaching(page, monday)
     await page.reload({ waitUntil: 'domcontentloaded' })
     await page.getByRole('button', { name: '會議與活動' }).click()
     const events = page.getByRole('dialog', { name: '會議與活動' })

@@ -3,12 +3,14 @@ import { APP_DATA_V9_KEY, V9_ACTIVATION_KEY } from '../data/storageV9'
 import { APP_DATA_V10_KEY, V10_ACTIVATION_KEY, V10_BACKUP_PREFIX,
   checkV10Evidence, importAppDataV10, loadAppDataV10, persistAppDataV10,
   persistAuthorizedEventDeletionV10,
+  persistTeachingMutationV10, persistTeachingSessionDeletionV10,
   type V10LoadStatus, type V10Receipt } from '../data/storageV10'
 import { fingerprintV7Raw } from '../data/activationV8'
 import { withV8StorageLock } from '../data/v8Coordination'
 import type { V9HighRiskOperation } from '../data/storageV9'
 import type { EventV9DeleteAuthorization } from '../data/eventMutationsV9'
 import type { AppDataV10 } from '../types/v10'
+import type { TeachingMutationV10, TeachingSessionDeleteAuthorizationV10 } from '../data/teachingMutationsV10'
 
 /** Sole V10 Host. It never calls the V9 Host and never writes an older key. */
 export function useAppDataV10() {
@@ -52,7 +54,9 @@ export function useAppDataV10() {
   }, [revoke])
   const commit = useCallback(async (nextRaw: string, importJson: boolean,
     operation?: Exclude<V9HighRiskOperation, 'import-json'>,
-    deletion?: EventV9DeleteAuthorization) => {
+    deletion?: EventV9DeleteAuthorization,
+    teaching?: TeachingMutationV10,
+    teachingDeletion?: TeachingSessionDeleteAuthorizationV10) => {
     const current = documentRef.current
     const expectedRaw = rawRef.current
     const metadataRaw = metadataRef.current
@@ -63,7 +67,11 @@ export function useAppDataV10() {
     pendingRef.current = true; setPending(true)
     try {
       const expected = { raw: expectedRaw, metadataRaw, revision: revisionRef.current }
-      const result = deletion
+      const result = teachingDeletion
+        ? await persistTeachingSessionDeletionV10(localStorage, current, teachingDeletion, expected)
+        : teaching
+        ? await persistTeachingMutationV10(localStorage, current, teaching, expected)
+        : deletion
         ? await persistAuthorizedEventDeletionV10(localStorage, current, deletion, expected)
         : importJson
           ? await importAppDataV10(localStorage, current, nextRaw, expected)
@@ -72,6 +80,7 @@ export function useAppDataV10() {
       const loaded = await checkV10Evidence(localStorage)
       if (generationRef.current !== generation || loaded.status !== 'active'
         || loaded.raw !== result.raw || loaded.metadata?.revision !== result.revision
+        || loaded.metadata.attemptId !== result.attemptId || loaded.metadata.evidenceKey !== result.evidenceKey
         || loaded.metadata?.documentDigest !== result.digest || !loaded.document || !loaded.metadataRaw) {
         throw new Error('v10-post-write-conflict')
       }
@@ -98,6 +107,9 @@ export function useAppDataV10() {
     },
     deleteResolvedEventInternal: (authorization: EventV9DeleteAuthorization) =>
       commit('', false, undefined, authorization),
+    mutateTeaching: (command: TeachingMutationV10) => commit('', false, undefined, undefined, command),
+    deleteTeachingSession: (authorization: TeachingSessionDeleteAuthorizationV10) =>
+      commit('', false, undefined, undefined, undefined, authorization),
     exportVerified: () => withV8StorageLock(async () => {
       const checked = await checkV10Evidence(localStorage)
       if (!writableRef.current || pendingRef.current || checked.status !== 'active'
