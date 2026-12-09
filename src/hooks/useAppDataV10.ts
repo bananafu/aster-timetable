@@ -11,6 +11,7 @@ import type { V9HighRiskOperation } from '../data/storageV9'
 import type { EventV9DeleteAuthorization } from '../data/eventMutationsV9'
 import type { AppDataV10 } from '../types/v10'
 import type { TeachingMutationV10, TeachingSessionDeleteAuthorizationV10 } from '../data/teachingMutationsV10'
+import { verifyTeachingReceiptV10, type TeachingWriteExpectationV10 } from '../formalTeachingManagementV10'
 
 /** Sole V10 Host. It never calls the V9 Host and never writes an older key. */
 export function useAppDataV10() {
@@ -110,6 +111,17 @@ export function useAppDataV10() {
     mutateTeaching: (command: TeachingMutationV10) => commit('', false, undefined, undefined, command),
     deleteTeachingSession: (authorization: TeachingSessionDeleteAuthorizationV10) =>
       commit('', false, undefined, undefined, undefined, authorization),
+    verifyTeachingReceipt: (candidate: V10Receipt, expected: TeachingWriteExpectationV10) =>
+      withV8StorageLock(async () => {
+        const generation = generationRef.current
+        if (!writableRef.current || pendingRef.current) return false
+        const verified = await verifyTeachingReceiptV10(localStorage, candidate, expected)
+        if (!verified || generationRef.current !== generation || rawRef.current !== candidate.raw
+          || revisionRef.current !== candidate.revision
+          || localStorage.getItem(APP_DATA_V10_KEY) !== rawRef.current
+          || localStorage.getItem(V10_ACTIVATION_KEY) !== metadataRef.current) { revoke('conflict'); return false }
+        return true
+      }),
     exportVerified: () => withV8StorageLock(async () => {
       const checked = await checkV10Evidence(localStorage)
       if (!writableRef.current || pendingRef.current || checked.status !== 'active'

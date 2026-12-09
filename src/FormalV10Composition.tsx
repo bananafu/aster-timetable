@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { FormalCompositionWithManagement } from './FormalV9Composition'
 import { Modal } from './components/Modal'
 import { useAppDataV10 } from './hooks/useAppDataV10'
+import { useFormalTeachingManagementV10Adapter } from './hooks/useFormalTeachingManagementV10Adapter'
 import { useFormalProjectTimetableV9AdapterFromPort } from './hooks/useFormalProjectTimetableV9Adapter'
 import { toFormalV10HostPort } from './formalV10HostPort'
 import { checkV10Evidence, exportV10RecoveryEvidence } from './data/storageV10'
@@ -39,10 +40,12 @@ export function FormalV10Composition() {
     data: port.document, status: port.status, writable: port.writable, pending: port.pending,
     receipt: port.receipt, revision: port.revision, errorCode: port.errorCode,
   }, port, undefined, jsonTransfer)
+  const teachingPort = useFormalTeachingManagementV10Adapter(host,
+    management.controller?.selection ?? management.selection)
   if (!host.data) {
     return <div className="panel" role="alert">V10 資料驗證未完成，已停止寫入。</div>
   }
-  return <FormalCompositionWithManagement management={management} />
+  return <FormalCompositionWithManagement management={management} teachingPort={teachingPort} />
 }
 
 type RecoveryAction = V10RecoveryPreparation['actions'][number]

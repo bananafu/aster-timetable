@@ -32,6 +32,7 @@ import { resolveV9WeekResult, selectV9HeaderWeekPatternResult,
 import type { TimetableDetails } from './data/timetablesV6'
 import type { Timetable } from './types'
 import type { AppDataV9 } from './types/v9'
+import type { FormalTeachingManagementV10Adapter } from './hooks/useFormalTeachingManagementV10Adapter'
 
 type Management = ReturnType<typeof useFormalProjectTimetableV9Adapter>
 type Actions = NonNullable<Management['actions']>
@@ -63,6 +64,7 @@ type FormalWorkspaceSource = {
   academicPort: AcademicPort
   lessonPort: LessonPort
   eventPort: EventPort
+  teachingPort?: FormalTeachingManagementV10Adapter
 }
 type PreviewWorkspaceSource = { kind: 'preview' }
 
@@ -100,7 +102,9 @@ export function FormalV9Composition() {
 }
 
 /** Reuses the confirmed Formal shell with whichever single versioned Host the Runtime Gate mounted. */
-export function FormalCompositionWithManagement({ management }: { management: Management }) {
+export function FormalCompositionWithManagement({ management, teachingPort }: {
+  management: Management; teachingPort?: FormalTeachingManagementV10Adapter
+}) {
   const { host, controller, actions } = management
   const selection = controller?.selection ?? management.selection
   const data = host.data
@@ -133,7 +137,7 @@ export function FormalCompositionWithManagement({ management }: { management: Ma
   return <FormalV9Workspace data={data} selection={selection}
     onProjectChange={(id) => actions?.selectProject(id)}
     onTimetableChange={(id) => actions?.selectTimetable(id)}
-    source={{ kind: 'formal', management, subjectPort, classPort, academicPort, lessonPort, eventPort }} />
+    source={{ kind: 'formal', management, subjectPort, classPort, academicPort, lessonPort, eventPort, teachingPort }} />
 }
 
 /** Shared V9 shell. Preview callers provide only memory data and selection callbacks. */

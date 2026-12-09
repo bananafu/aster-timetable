@@ -16,6 +16,21 @@ async function mounted() {
 }
 
 describe('sole V10 Host native teaching commands', () => {
+  it('rejects a forged presentation receipt and revokes authority without changing persisted data', async () => {
+    const { result } = await mounted()
+    const previousRaw = JSON.stringify(result.current.data)
+    const revision = result.current.revision
+    await act(async () => { await result.current.mutateTeaching(createSession(result.current.data!, 0, revision)) })
+    const receipt = result.current.receipt!
+    await act(async () => {
+      expect(await result.current.verifyTeachingReceipt({ ...receipt, attemptId: uid(999) }, {
+        previousRaw, nextRaw: receipt.raw, revision, operation: 'ordinary-update',
+      })).toBe(false)
+    })
+    expect(result.current.writable).toBe(false)
+    expect(result.current.receipt).toBeNull()
+    expect(localStorage.getItem(APP_DATA_V10_KEY)).toBe(receipt.raw)
+  })
   it('creates, edits, relinks, cancels and deletes through the same Host with verified receipts', async () => {
     const { result } = await mounted()
     const scope = teachingFixture().scope
