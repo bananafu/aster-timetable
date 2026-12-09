@@ -109,7 +109,7 @@ export function useFormalClassManagementV9Adapter(host: FormalV9HostPort,
     try {
       const result = await operation(controller)
       setConfirmed({ document: result.document, revision: result.receipt.revision,
-        raw: result.receipt.raw })
+        raw: JSON.stringify(result.document) })
       setSuccess(message)
       return result
     } catch (cause) {

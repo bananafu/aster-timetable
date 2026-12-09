@@ -67,7 +67,8 @@ export function useFormalAcademicSettingsV9Adapter(host: FormalV9HostPort,
     setSuccess('')
     try {
       const result = await operation(controller)
-      setConfirmed({ document: result.document, revision: result.receipt.revision, raw: result.receipt.raw })
+      setConfirmed({ document: result.document, revision: result.receipt.revision,
+        raw: JSON.stringify(result.document) })
       onSelectionChange(result.selection)
       setSuccess(message)
       return result

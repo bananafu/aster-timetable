@@ -7,6 +7,7 @@ import { APP_DATA_V8_KEY, createEmptyAppDataV8, TOKI_LEGACY_DATA_KEYS } from './
 import { isCompatibleAppDataV9, isExactAppDataV9EventDeletion,
   isSafeAppDataV9Update } from './validators/v9'
 import { withV8StorageLock } from './v8Coordination'
+import { APP_DATA_V10_KEY, V10_ACTIVATION_KEY, V10_BACKUP_PREFIX } from './v10Keys'
 
 export const APP_DATA_V9_KEY = 'aster-timetable-data-v9'
 export const V9_ACTIVATION_KEY = 'aster-timetable-data-v9-activation-v1'
@@ -192,6 +193,15 @@ export function loadAppDataV9(storage: Pick<Storage, 'getItem'>): V9LoadResult {
 export async function checkV9WriteEvidence(storage: Pick<Storage, 'getItem'>,
   expectedRaw: string, expectedMetadataRaw: string): Promise<boolean> {
   try {
+    // New clients stop V9 writes as soon as V10 preparation begins. Published old
+    // clients may lack this check; V10 separately detects their source divergence.
+    if (storage.getItem(V10_ACTIVATION_KEY) !== null || storage.getItem(APP_DATA_V10_KEY) !== null) return false
+    const enumerableV10 = storage as Pick<Storage, 'getItem'> & Partial<Pick<Storage, 'key' | 'length'>>
+    if (typeof enumerableV10.key === 'function' && typeof enumerableV10.length === 'number') {
+      for (let index = 0; index < enumerableV10.length; index += 1) {
+        if (enumerableV10.key(index)?.startsWith(V10_BACKUP_PREFIX)) return false
+      }
+    }
     const loaded = loadAppDataV9(storage)
     if (loaded.status !== 'active' || loaded.rawDocument !== expectedRaw
       || loaded.rawMetadata !== expectedMetadataRaw || !loaded.metadata) return false

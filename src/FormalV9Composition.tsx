@@ -13,7 +13,6 @@ import { OverviewCalendar } from './components/OverviewCalendar'
 import { Sidebar } from './components/Sidebar'
 import { TimetableControls, TimetableForm, TimetableInfoDialog } from './components/TimetableControls'
 import { Topbar } from './components/Topbar'
-import { toFormalV9HostPort } from './formalRuntime'
 import type { ProjectLifecycleActions } from './formalV7ProjectTimetableActions'
 import type { FormalProjectTimetableV9Result, FormalProjectTimetableV9Selection } from './formalProjectTimetableV9'
 import { useFormalAcademicSettingsV9Adapter } from './hooks/useFormalAcademicSettingsV9Adapter'
@@ -96,8 +95,12 @@ function deletionMessage(snapshot: ProjectLifecycleViewData, actions: Actions, i
 
 /** Formal V9 management tree mounted by the verified formal Runtime Gate. */
 export function FormalV9Composition() {
-  // This adapter owns the one existing V9 Host; resource adapters share its port.
   const management = useFormalProjectTimetableV9Adapter()
+  return <FormalCompositionWithManagement management={management} />
+}
+
+/** Reuses the confirmed Formal shell with whichever single versioned Host the Runtime Gate mounted. */
+export function FormalCompositionWithManagement({ management }: { management: Management }) {
   const { host, controller, actions } = management
   const selection = controller?.selection ?? management.selection
   const data = host.data
@@ -109,7 +112,7 @@ export function FormalV9Composition() {
   const unit = sameProject && unitSelection.id === null ? undefined
     : (sameProject ? units.find((item) => item.id === unitSelection.id) : undefined) ?? units[0]
   const managementScope = { ...selection, teachingUnitId: unit?.id ?? null }
-  const port = useMemo(() => toFormalV9HostPort(host), [host])
+  const port = management.port
   const selectUnit = (next: typeof managementScope) => {
     if (next.projectId !== selection.projectId || next.timetableId !== selection.timetableId) return
     if (next.teachingUnitId !== null && !units.some((item) => item.id === next.teachingUnitId)) return
@@ -272,7 +275,7 @@ export function FormalV9Workspace({ data, selection, onProjectChange, onTimetabl
     const projectId = result.selection.projectId
     if (!projectId || projectId !== result.document.activeProjectId
       || result.document.projects.find((item) => item.id === projectId)?.term !== null) return
-    setPendingTerm({ projectId, raw: result.receipt.raw, revision: result.receipt.revision,
+    setPendingTerm({ projectId, raw: JSON.stringify(result.document), revision: result.receipt.revision,
       attemptId: result.receipt.attemptId })
   }
   const projectActions = actions ? lifecycleActions(actions, undefined, queueCreatedTerm) : null
@@ -301,7 +304,8 @@ export function FormalV9Workspace({ data, selection, onProjectChange, onTimetabl
     if (!pendingTerm || !host || host.revision < pendingTerm.revision || lifecycle || modalOpen || pending) return
     const valid = host.revision === pendingTerm.revision
       && host.receipt?.revision === pendingTerm.revision
-      && host.receipt.raw === pendingTerm.raw
+      && (formal?.management.port.verifyProjectedReceipt
+        ? host.receipt !== null : host.receipt?.raw === pendingTerm.raw)
       && host.receipt.attemptId === pendingTerm.attemptId
       && JSON.stringify(data) === pendingTerm.raw
       && selection.projectId === pendingTerm.projectId
@@ -313,7 +317,8 @@ export function FormalV9Workspace({ data, selection, onProjectChange, onTimetabl
     setLifecycle({ initialPage: 'term', data: viewData,
       actions: lifecycleActions(actions, closeLifecycle),
       deletionMessage: (id) => deletionMessage(viewData, actions, id) })
-  }, [pendingTerm, data, host, selection.projectId, lifecycle, modalOpen, pending, actions, viewData])
+  }, [pendingTerm, data, host, selection.projectId, lifecycle, modalOpen, pending, actions, viewData,
+    formal?.management.port.verifyProjectedReceipt])
   const openLifecycle = (initialPage: 'root' | 'blank') => {
     if (!actions || !controller || !viewData || modalOpen || pending) return
     clearFeedback()
@@ -480,10 +485,12 @@ export function FormalV9Workspace({ data, selection, onProjectChange, onTimetabl
       initialEventId={eventToEditId}
       onClose={() => setEventManagerOpen(false)} />}
     {lifecycle && academicPort && <ProjectLifecycleView {...lifecycle} pending={pending} readOnly={!writable} protectDrafts
+      jsonVersion={formal?.management.jsonVersion}
       onClose={closeLifecycle} renderAcademicSettings={(page) =>
         <FormalAcademicSettingsV9 port={academicPort} page={page} />}
-      renderDataManagement={(onImported) => formal
+      renderDataManagement={(onImported) => formal?.management.jsonTransfer
         ? <FormalV9DataManagement transfer={formal.management.jsonTransfer}
+          version={formal.management.jsonVersion}
           disabled={!hostWritable || pending} onImported={() => { completeImport(); onImported() }} /> : null} />}
     {tableDialog?.mode === 'create' && <TimetableForm error={tableError} onSubmit={submitTimetable}
       submitting={pending} readOnly={!writable} protectDrafts onClose={closeTimetable} />}

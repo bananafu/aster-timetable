@@ -25,7 +25,8 @@ function matchesEvidence(storage: ReadStorage, allowed: ReadonlySet<string>): bo
   for (let index = 0; index < storage.length; index += 1) {
     const key = storage.key(index)
     if (key === null) throw new Error('storage-enumeration-failed')
-    if ((key.startsWith('aster-timetable-') || key.startsWith('toki-v9-')) && !allowed.has(key)) return false
+    if ((key.startsWith('aster-timetable-') || key.startsWith('toki-v9-')
+      || key.startsWith('toki-v10-')) && !allowed.has(key)) return false
   }
   return true
 }

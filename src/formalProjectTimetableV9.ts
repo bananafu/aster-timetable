@@ -5,8 +5,8 @@ import { archiveProjectV9, configureProjectTermV9, copyProjectV9, createEmptyPro
 import { createTeacherTimetableV9, deleteTeacherTimetableV9, duplicateTeacherTimetableV9,
   getTeacherTimetableV9Impact, updateTeacherTimetableV9 } from './data/teacherSubjectsV9'
 import type { TimetableV8Details } from './data/timetablesV8'
-import { fingerprintV7Raw } from './data/activationV8'
-import { V9_AUTO_BACKUP_PREFIX, type V9HighRiskOperation } from './data/storageV9'
+import type { V9HighRiskOperation } from './data/storageV9'
+import { verifyFormalReceiptV9 } from './formalReceiptV9'
 import { isCompatibleAppDataV9 } from './data/validators/v9'
 import type { FormalV9HostPort } from './formalRuntime'
 import type { AppDataV9 } from './types/v9'
@@ -152,20 +152,10 @@ export function createFormalProjectTimetableV9Controller(host: FormalV9HostPort,
         : await host.update(produceChecked)
       assertSelection()
       const confirmed = nextDocument as AppDataV9 | null
-      if (!confirmed || receipt.raw !== JSON.stringify(confirmed)
-        || receipt.revision !== initialRevision + 1 || !receipt.attemptId) {
+      if (!confirmed || !(await verifyFormalReceiptV9(receipt, confirmed, initial,
+        initialRevision, highRiskOperation, host.verifyProjectedReceipt))) {
         throw new FormalProjectTimetableV9Error('receipt-mismatch',
           'V9 Host receipt does not confirm the submitted document.')
-      }
-      if (highRiskOperation) {
-        const backup = receipt.preMutationBackup
-        if (!backup || backup.operation !== highRiskOperation || backup.revision !== initialRevision
-          || backup.rawDocument !== initialRaw || !receipt.mutationAttemptId
-          || backup.mutationAttemptId !== receipt.mutationAttemptId
-          || backup.key !== `${V9_AUTO_BACKUP_PREFIX}${receipt.mutationAttemptId}`
-          || backup.digest !== await fingerprintV7Raw(initialRaw)) {
-          fail('receipt-mismatch', 'V9 Host did not confirm this operation pre-mutation backup.')
-        }
       }
       return { document: confirmed, receipt, selection: choose(confirmed) }
     } finally {

@@ -11,6 +11,7 @@ import { APP_DATA_V9_KEY, V9_ACTIVATION_KEY, checkV9WriteEvidence, loadAppDataV9
   type V9PersistenceReceipt } from '../data/storageV9'
 import { isCompatibleAppDataV9 } from '../data/validators/v9'
 import { inspectFormalRuntime } from '../formalRuntime'
+import { APP_DATA_V10_KEY, V10_ACTIVATION_KEY, V10_BACKUP_PREFIX } from '../data/v10Keys'
 
 export type V9HostStatus = V9LoadStatus | 'conflict' | 'write-error' | 'lock-unavailable'
 export interface V9Host {
@@ -90,10 +91,10 @@ export function useAppDataV9(): V9Host {
 
   useEffect(() => {
     const watched = new Set([APP_DATA_V7_KEY, APP_DATA_V8_KEY, V8_BOOTSTRAP_KEY,
-      V8_TRANSACTION_KEY, APP_DATA_V9_KEY, V9_ACTIVATION_KEY])
+      V8_TRANSACTION_KEY, APP_DATA_V9_KEY, V9_ACTIVATION_KEY, APP_DATA_V10_KEY, V10_ACTIVATION_KEY])
     const handle = (event: StorageEvent) => {
       if (event.key === null || watched.has(event.key)
-        || event.key === backupKeyRef.current) {
+        || event.key === backupKeyRef.current || event.key?.startsWith(V10_BACKUP_PREFIX)) {
         revoke('external-storage-change')
       }
     }

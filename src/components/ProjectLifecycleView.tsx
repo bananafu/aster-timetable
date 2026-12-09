@@ -90,11 +90,12 @@ export function FirstUseView({ data, onViewArchived, actions, example, pending =
 
 export function ProjectLifecycleView({ data, initialPage = 'root', onClose, onViewArchived, actions,
   pending = false, readOnly = false, protectDrafts = false, renderAcademicSettings,
-  renderDataManagement, deletionMessage }: SharedProps & {
+  renderDataManagement, deletionMessage, jsonVersion = 9 }: SharedProps & {
   initialPage?: 'root' | 'blank' | 'term'
   onClose: () => void
   renderAcademicSettings?: (page: 'schools' | 'periods') => ReactNode
   renderDataManagement?: (onImported: () => void) => ReactNode
+  jsonVersion?: 9 | 10
   deletionMessage: (projectId: string) => string
 }) {
   const active = data.projects.find((item) => item.id === data.activeProjectId)
@@ -186,7 +187,7 @@ export function ProjectLifecycleView({ data, initialPage = 'root', onClose, onVi
 
   const content = <>
     {page !== 'root' && <div className="settings-breadcrumb"><button type="button" onClick={goBack}><ChevronLeft size={15} />返回上一層</button></div>}
-    {page === 'root' && <nav className="settings-menu" aria-label="專案管理">{active && menuItem('目前專案名稱', active.name, 'name')}{active?.term === null && actions.configureTerm && menuItem('學期設定', '設定學年度與學期', 'term')}{active && menuItem('學校與學制管理', '學校、學制與課堂時間表', 'schools', !renderAcademicSettings)}{data.projects.length > 0 && menuItem('複製為新學期', '複製固定設定並重新確認日期', 'copy')}{menuItem('歷史與專案管理', '封存、查看、重新啟用或刪除', 'history')}{renderDataManagement && menuItem('資料管理', '手動匯出或安全替換 Formal V9 JSON', 'data', false, true)}</nav>}
+    {page === 'root' && <nav className="settings-menu" aria-label="專案管理">{active && menuItem('目前專案名稱', active.name, 'name')}{active?.term === null && actions.configureTerm && menuItem('學期設定', '設定學年度與學期', 'term')}{active && menuItem('學校與學制管理', '學校、學制與課堂時間表', 'schools', !renderAcademicSettings)}{data.projects.length > 0 && menuItem('複製為新學期', '複製固定設定並重新確認日期', 'copy')}{menuItem('歷史與專案管理', '封存、查看、重新啟用或刪除', 'history')}{renderDataManagement && menuItem('資料管理', `手動匯出或安全替換 Formal V${jsonVersion} JSON`, 'data', false, true)}</nav>}
     {page === 'schools' && <nav className="settings-menu" aria-label="學校與學制管理">{menuItem('學校與學制', '建立或修改學校、識別色、日期與輪週規則', 'schools-settings')}{menuItem('課堂時間表', '管理所選學制的節次與起訖時間', 'periods')}</nav>}
     {page === 'schools-settings' && renderAcademicSettings?.('schools')}
     {page === 'periods' && renderAcademicSettings?.('periods')}

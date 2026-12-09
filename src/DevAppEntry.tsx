@@ -5,6 +5,7 @@ import { Modal } from './components/Modal'
 import { initializeFreshV9, preflightFreshV9, type FreshV9Failure } from './data/initializeFreshV9'
 import { TOKI_LEGACY_DATA_KEYS } from './data/storageV8'
 import { FormalV9Composition } from './FormalV9Composition'
+import { FormalV10Composition, FormalV10Recovery } from './FormalV10Composition'
 import { createFormalV9RecoveryCoordinator, type FormalV9RecoveryActionResult,
   type FormalV9RecoverySnapshot } from './formalV9Recovery'
 import { hasActiveFormalV9Structure, inspectFormalRuntime, isV9RuntimeStorageKey,
@@ -94,6 +95,10 @@ export function FormalAppEntry() {
         return
       }
       const next = preflight.issue === 'read-error' ? null : await inspectFormalRuntime(localStorage)
+      if (next?.runtime === 'v10' || next?.runtime === 'blocked-v10') {
+        if (mounted && currentGeneration === generation) commit({ kind: 'runtime', decision: next })
+        return
+      }
       if (next?.runtime === 'v7' && hasOnlyLegacyEvidence(localStorage)) {
         if (mounted && currentGeneration === generation) commit({ kind: 'runtime', decision: next })
         return
@@ -136,6 +141,11 @@ export function FormalAppEntry() {
         return
       }
       if (current.kind === 'runtime' && current.decision.runtime === 'v9') {
+        if (event.key === null || event.key?.startsWith('aster-timetable-data-v10')
+          || event.key?.startsWith('toki-v10-evidence:')) {
+          commit({ kind: 'runtime', decision: { runtime: 'blocked-v10', v9Status: 'incomplete' } })
+          return
+        }
         if (isV9RuntimeStorageKey(event.key) && !hasActiveFormalV9Structure(localStorage)) {
           commit({ kind: 'runtime', decision: { runtime: 'blocked-v9', v9Status: 'invalid-evidence' } })
         }
@@ -188,6 +198,15 @@ export function FormalAppEntry() {
   }
   if (state.kind === 'runtime' && state.decision.runtime === 'v7') return <App />
   if (state.kind === 'runtime' && state.decision.runtime === 'v9') return <FormalV9Composition />
+  if (state.kind === 'runtime' && state.decision.runtime === 'v10') return <FormalV10Composition />
+  if (state.kind === 'runtime' && state.decision.runtime === 'blocked-v10') return <FormalV10Recovery
+    onRecovered={async () => {
+      const checked = await inspectFormalRuntime(localStorage)
+      if (checked.runtime !== 'v10' || stateRef.current.kind !== 'runtime'
+        || stateRef.current.decision.runtime !== 'blocked-v10') return false
+      commitRef.current({ kind: 'runtime', decision: checked })
+      return true
+    }} />
   if (state.kind === 'recovery') return <FormalV9RecoveryPage key={state.snapshot.evidenceIdentity ?? 'read-error'}
     snapshot={state.snapshot} coordinator={coordinator} error={state.error}
     onResult={(result) => { void handleRecoveryResult(result) }} />

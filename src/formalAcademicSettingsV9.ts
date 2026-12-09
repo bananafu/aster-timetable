@@ -4,6 +4,7 @@ import { createSchoolV9, createTeachingUnitV9, updateSchoolV9,
   updateTeachingUnitV9 } from './data/managementV9'
 import { isCompatibleAppDataV9 } from './data/validators/v9'
 import type { FormalV9HostPort } from './formalRuntime'
+import { verifyFormalReceiptV9 } from './formalReceiptV9'
 import type { SchoolLevel } from './types'
 import type { AppDataV9 } from './types/v9'
 
@@ -161,8 +162,8 @@ export function createFormalAcademicSettingsV9Controller(host: FormalV9HostPort,
         return next
       })
       const confirmed = nextDocument as AppDataV9 | null
-      if (!confirmed || receipt.raw !== JSON.stringify(confirmed)
-        || receipt.revision !== initialRevision + 1 || !receipt.attemptId) {
+      if (!confirmed || !(await verifyFormalReceiptV9(receipt, confirmed, initial,
+        initialRevision, undefined, host.verifyProjectedReceipt))) {
         fail('receipt-mismatch', 'V9 Host receipt does not confirm the submitted document.')
       }
       const document = confirmed as AppDataV9

@@ -1,7 +1,6 @@
 import { createEventV9, EventV9Error, prepareEventDeletionV9, updateEventV9,
   type EventV9DeleteAuthorization, type EventV9Draft, type EventV9Scope } from './data/eventMutationsV9'
-import { fingerprintV7Raw } from './data/activationV8'
-import { V9_AUTO_BACKUP_PREFIX } from './data/storageV9'
+import { verifyFormalReceiptV9 } from './formalReceiptV9'
 import { isCompatibleAppDataV9 } from './data/validators/v9'
 import type { FormalV9HostPort } from './formalRuntime'
 import type { AppDataV9 } from './types/v9'
@@ -67,8 +66,8 @@ export function createFormalEventManagementV9Controller(host: FormalV9HostPort,
       })
       requireSelection()
       const confirmed = next as AppDataV9 | null
-      if (!confirmed || receipt.raw !== JSON.stringify(confirmed)
-        || receipt.revision !== initialRevision + 1 || !receipt.attemptId) {
+      if (!confirmed || !(await verifyFormalReceiptV9(receipt, confirmed, initial,
+        initialRevision, undefined, host.verifyProjectedReceipt))) {
         return fail('receipt-mismatch', 'V9 Host receipt does not confirm the Event write.')
       }
       return { document: confirmed, receipt, selection: { ...captured },
@@ -103,13 +102,8 @@ export function createFormalEventManagementV9Controller(host: FormalV9HostPort,
     submitting = true
     try {
       const receipt = await protectedDelete(authorization)
-      const backup = receipt.preMutationBackup
-      if (receipt.raw !== JSON.stringify(next) || receipt.revision !== initialRevision + 1
-        || !receipt.attemptId || !backup || backup.operation !== 'delete-event'
-        || backup.revision !== initialRevision || backup.rawDocument !== initialRaw
-        || !receipt.mutationAttemptId || backup.mutationAttemptId !== receipt.mutationAttemptId
-        || backup.key !== `${V9_AUTO_BACKUP_PREFIX}${receipt.mutationAttemptId}`
-        || backup.digest !== await fingerprintV7Raw(initialRaw)) {
+      if (!(await verifyFormalReceiptV9(receipt, next, initial,
+        initialRevision, 'delete-event', host.verifyProjectedReceipt))) {
         fail('receipt-mismatch', 'V9 Host receipt does not confirm the protected Event deletion.')
       }
       return { document: next, receipt, selection: { ...captured },

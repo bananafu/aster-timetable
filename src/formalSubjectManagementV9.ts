@@ -8,6 +8,7 @@ import { configureTeacherSubjectV9, createTeacherSubjectV9, deleteTeacherSubject
   type SubjectDraftV9, type TeacherSubjectV9Impact } from './data/teacherSubjectsV9'
 import { isCompatibleAppDataV9 } from './data/validators/v9'
 import type { FormalV9HostPort } from './formalRuntime'
+import { verifyFormalReceiptV9 } from './formalReceiptV9'
 
 export interface FormalSubjectManagementV9Selection {
   projectId: string | null
@@ -314,8 +315,8 @@ export function createFormalSubjectManagementV9Controller(host: FormalV9HostPort
         throw new FormalSubjectManagementV9Error('receipt-mismatch',
           'V9 Host receipt does not confirm the submitted document.')
       }
-      if (receipt.raw !== JSON.stringify(confirmed)
-        || receipt.revision !== initialRevision + 1 || !receipt.attemptId) {
+      if (!(await verifyFormalReceiptV9(receipt, confirmed, initial,
+        initialRevision, undefined, host.verifyProjectedReceipt))) {
         fail('receipt-mismatch', 'V9 Host receipt does not confirm the submitted document.')
       }
       return { document: confirmed, receipt, selection: cloneSelection(capturedSelection),

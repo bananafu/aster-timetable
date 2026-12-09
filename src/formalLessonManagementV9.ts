@@ -1,8 +1,8 @@
 import type { AppDataV9 } from './types/v9'
 import type { FormalV9HostPort } from './formalRuntime'
 import { isCompatibleAppDataV9 } from './data/validators/v9'
-import { fingerprintV7Raw } from './data/activationV8'
-import { V9_AUTO_BACKUP_PREFIX, type V9HighRiskOperation } from './data/storageV9'
+import type { V9HighRiskOperation } from './data/storageV9'
+import { verifyFormalReceiptV9 } from './formalReceiptV9'
 import { cancelOccurrenceV9, createOneOffLessonV9, createRecurringLessonV9,
   deleteOneOffLessonV9, deleteRecurringLessonV9, endRecurringLessonFromDateV9,
   getRecurringLessonV9Impact, moveOccurrenceV9,
@@ -95,19 +95,9 @@ export function createFormalLessonManagementV9Controller(host: FormalV9HostPort,
         ? await host.updateHighRisk!(produceChecked, highRiskOperation)
         : await host.update(produceChecked)
       const confirmed = next as AppDataV9 | null
-      if (!confirmed || receipt.raw !== JSON.stringify(confirmed)
-        || receipt.revision !== initialRevision + 1 || !receipt.attemptId) {
+      if (!confirmed || !(await verifyFormalReceiptV9(receipt, confirmed, initial,
+        initialRevision, highRiskOperation, host.verifyProjectedReceipt))) {
         fail('receipt-mismatch', 'V9 Host receipt does not confirm the Lesson write.')
-      }
-      if (highRiskOperation) {
-        const backup = receipt.preMutationBackup
-        if (!backup || backup.operation !== highRiskOperation || backup.revision !== initialRevision
-          || backup.rawDocument !== initialRaw || !receipt.mutationAttemptId
-          || backup.mutationAttemptId !== receipt.mutationAttemptId
-          || backup.key !== `${V9_AUTO_BACKUP_PREFIX}${receipt.mutationAttemptId}`
-          || backup.digest !== await fingerprintV7Raw(initialRaw)) {
-          fail('receipt-mismatch', 'V9 Host did not confirm this operation pre-mutation backup.')
-        }
       }
       requireSelection()
       return { document: confirmed as AppDataV9, receipt, selection: { ...captured }, affectedId: affected() }

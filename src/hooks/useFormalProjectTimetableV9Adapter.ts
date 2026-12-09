@@ -7,6 +7,8 @@ import { createFormalProjectTimetableV9Controller, reconcileFormalProjectTimetab
 import { createFormalV9JsonTransferController, type PreparedV9JsonImport } from '../formalV9JsonTransfer'
 import { toFormalV9HostPort, type FormalV9HostPort } from '../formalRuntime'
 import { useAppDataV9 } from './useAppDataV9'
+import type { V9Host } from './useAppDataV9'
+import type { FormalJsonTransfer, PreparedFormalJson } from '../components/FormalV9DataManagement'
 
 type FormalV9Controller = ReturnType<typeof createFormalProjectTimetableV9Controller>
 type Select = (selection: FormalProjectTimetableV9Selection) => void
@@ -55,18 +57,21 @@ export function createFormalProjectTimetableV9Actions(controller: FormalV9Contro
   }
 }
 
-export function useFormalProjectTimetableV9Adapter() {
-  const host = useAppDataV9()
-  const hostRef = useRef(host)
-  hostRef.current = host
+type HostView = Pick<V9Host, 'data' | 'status' | 'writable' | 'pending' | 'receipt' | 'revision' | 'errorCode'>
+
+export function useFormalProjectTimetableV9AdapterFromPort(host: HostView,
+  sourcePort: FormalV9HostPort, jsonHost?: V9Host,
+  externalJsonTransfer?: FormalJsonTransfer) {
+  const hostRef = useRef(jsonHost)
+  hostRef.current = jsonHost
   const [selection, setSelection] = useState<FormalProjectTimetableV9Selection>({
     projectId: null, timetableId: null,
   })
   const preserveImportedNullSelectionRef = useRef(false)
   const selectionRef = useRef(selection)
   selectionRef.current = selection
-  const snapshotRef = useRef(toFormalV9HostPort(host))
-  snapshotRef.current = toFormalV9HostPort(host)
+  const snapshotRef = useRef(sourcePort)
+  snapshotRef.current = sourcePort
   useEffect(() => {
     const document = host.data
     if (!document) return
@@ -87,6 +92,7 @@ export function useFormalProjectTimetableV9Adapter() {
     get errorCode() { return snapshotRef.current.errorCode },
     update: (produce: Parameters<FormalV9HostPort['update']>[0]) => snapshotRef.current.update(produce),
     get updateHighRisk() { return snapshotRef.current.updateHighRisk },
+    get verifyProjectedReceipt() { return snapshotRef.current.verifyProjectedReceipt },
   }), [])
   const controller = useMemo(() => host.data ? createFormalProjectTimetableV9Controller(
     port, uid, selection, () => selectionRef.current,
@@ -94,32 +100,40 @@ export function useFormalProjectTimetableV9Adapter() {
   const select = useCallback<Select>((next) => setSelection(next), [])
   const actions = useMemo(() => controller
     ? createFormalProjectTimetableV9Actions(controller, select) : null, [controller, select])
-  const jsonTransferController = useMemo(() => createFormalV9JsonTransferController({
-    get document() { return hostRef.current.data },
-    get status() { return hostRef.current.status },
-    get writable() { return hostRef.current.writable },
-    get pending() { return hostRef.current.pending },
-    get revision() { return hostRef.current.revision },
-    createConfirmedExportSnapshot: () => hostRef.current.createConfirmedExportSnapshot(),
+  const jsonTransferController = useMemo(() => jsonHost ? createFormalV9JsonTransferController({
+    get document() { return hostRef.current!.data },
+    get status() { return hostRef.current!.status },
+    get writable() { return hostRef.current!.writable },
+    get pending() { return hostRef.current!.pending },
+    get revision() { return hostRef.current!.revision },
+    createConfirmedExportSnapshot: () => hostRef.current!.createConfirmedExportSnapshot(),
     replaceDocumentFromValidatedImport: (input) =>
-      hostRef.current.replaceDocumentFromValidatedImport(input),
-  }), [])
-  const jsonTransfer = useMemo(() => ({
+      hostRef.current!.replaceDocumentFromValidatedImport(input),
+  }) : null, [jsonHost])
+  const legacyJsonTransfer = useMemo<FormalJsonTransfer | null>(() => jsonTransferController ? ({
     exportVerified: () => jsonTransferController.exportVerified(),
     prepareImport: (fileName: string, raw: string) =>
       jsonTransferController.prepareImport(fileName, raw),
-    confirmImport: async (prepared: PreparedV9JsonImport, candidateIdentity: string,
+    confirmImport: async (prepared: PreparedFormalJson, candidateIdentity: string,
       acknowledged: boolean) => {
-      const result = await jsonTransferController.confirmImport(prepared, candidateIdentity, acknowledged)
+      const verified = prepared as PreparedV9JsonImport
+      const result = await jsonTransferController.confirmImport(verified, candidateIdentity, acknowledged)
       if (result.activeProjectId === null) {
         preserveImportedNullSelectionRef.current = true
         setSelection({ projectId: null, timetableId: null })
       } else {
-        setSelection(reconcileFormalProjectTimetableV9Selection(prepared.candidate.document,
+        setSelection(reconcileFormalProjectTimetableV9Selection(verified.candidate.document,
           { projectId: result.activeProjectId }))
       }
       return result
     },
-  }), [jsonTransferController])
-  return { host, controller, actions, selection, jsonTransfer }
+  }) : null, [jsonTransferController])
+  return { host, port: sourcePort, controller, actions, selection,
+    jsonTransfer: externalJsonTransfer ?? legacyJsonTransfer,
+    jsonVersion: externalJsonTransfer ? 10 as const : 9 as const }
+}
+
+export function useFormalProjectTimetableV9Adapter() {
+  const host = useAppDataV9()
+  return useFormalProjectTimetableV9AdapterFromPort(host, toFormalV9HostPort(host), host)
 }

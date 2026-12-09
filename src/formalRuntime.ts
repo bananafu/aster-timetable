@@ -5,10 +5,17 @@ import { useAppDataV4 } from './hooks/useAppDataV4'
 import type { StorageControls, StoragePersistence, StorageStatus } from './hooks/useLocalStorage'
 import type { V9Host } from './hooks/useAppDataV9'
 import type { AppDataV4 } from './types'
+import type { AppDataV9 } from './types/v9'
+import type { V9PersistenceReceipt } from './data/storageV9'
+import type { FormalReceiptOperation } from './formalReceiptV9'
+import { APP_DATA_V10_KEY, V10_ACTIVATION_KEY, V10_BACKUP_PREFIX } from './data/v10Keys'
+import { checkV10Evidence, type V10LoadStatus } from './data/storageV10'
 
 export type FormalRuntimeDecision =
   | { runtime: 'v7'; v9Status: 'absent' }
   | { runtime: 'v9'; v9Status: 'active' }
+  | { runtime: 'v10'; v9Status: 'active' }
+  | { runtime: 'blocked-v10'; v9Status: Exclude<V10LoadStatus, 'absent' | 'active'> | 'orphan-evidence' }
   | { runtime: 'blocked-v9'; v9Status: Exclude<V9LoadStatus, 'absent'>
     | 'unknown-evidence' | 'invalid-evidence' }
 
@@ -41,6 +48,18 @@ export function hasActiveFormalV9Structure(storage: RuntimeStorage): boolean {
  * and digests have all been verified. Every ambiguous state stays blocked.
  */
 export async function inspectFormalRuntime(storage: RuntimeStorage): Promise<FormalRuntimeDecision> {
+  try {
+    let hasV10Artifact = storage.getItem(APP_DATA_V10_KEY) !== null
+      || storage.getItem(V10_ACTIVATION_KEY) !== null
+    for (let index = 0; index < storage.length; index += 1) {
+      if (storage.key(index)?.startsWith(V10_BACKUP_PREFIX)) hasV10Artifact = true
+    }
+    if (hasV10Artifact) {
+      const v10 = await checkV10Evidence(storage)
+      if (v10.status === 'active') return { runtime: 'v10', v9Status: 'active' }
+      return { runtime: 'blocked-v10', v9Status: v10.status === 'absent' ? 'orphan-evidence' : v10.status }
+    }
+  } catch { return { runtime: 'blocked-v9', v9Status: 'read-error' } }
   const loaded = loadAppDataV9(storage)
   if (loaded.status === 'active') {
     if (!hasActiveFormalV9Structure(storage)) {
@@ -65,6 +84,7 @@ export async function inspectFormalRuntime(storage: RuntimeStorage): Promise<For
 
 export function isV9RuntimeStorageKey(key: string | null): boolean {
   return key === null || key.startsWith(APP_DATA_V9_KEY) || key.startsWith(V9_BACKUP_PREFIX)
+    || key.startsWith(APP_DATA_V10_KEY) || key.startsWith(V10_BACKUP_PREFIX)
 }
 
 export interface FormalV7AppController {
@@ -97,6 +117,8 @@ export type FormalV9HostPort = {
   update: V9Host['update']
   updateHighRisk?: V9Host['updateHighRisk']
   deleteResolvedEventInternal?: V9Host['deleteResolvedEventInternal']
+  verifyProjectedReceipt?: (receipt: V9PersistenceReceipt, confirmed: AppDataV9,
+    initial: AppDataV9, revision: number, operation?: FormalReceiptOperation) => Promise<boolean>
 }
 
 export function toFormalV9HostPort(host: V9Host): FormalV9HostPort {
