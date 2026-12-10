@@ -11,6 +11,7 @@ import { APP_DATA_V9_KEY, V9_ACTIVATION_KEY, V9_AUTO_BACKUP_PREFIX, V9_BACKUP_PR
 import { isCompatibleAppDataV9 } from './validators/v9'
 import { configureTeacherSubjectV9, createBlankProjectV9, createTeacherSubjectV9,
   createTeacherTimetableV9 } from './teacherSubjectsV9'
+import { V11_BACKUP_PREFIX } from './v11Keys'
 
 const time = '2026-11-01T00:00:00.000Z'
 function memory(entries: [string, string][] = []) {
@@ -25,6 +26,12 @@ beforeEach(() => vi.stubGlobal('navigator', { locks: { request: async (_name: st
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks() })
 
 describe('explicit fresh V9 initialization', () => {
+  it('refuses fresh V9 initialization over orphan V11 evidence', async () => {
+    const storage = memory([[`${V11_BACKUP_PREFIX}orphan`, '{}']])
+    expect(preflightFreshV9(storage)).toEqual({ eligible: false, issue: 'existing-evidence' })
+    expect(await initializeFreshV9(storage, { attemptId: 'fresh-blocked', createdAt: time }))
+      .toMatchObject({ ok: false, code: 'existing-evidence' })
+  })
   it('creates only valid V9 evidence, passes the formal gate, and uses existing revision persistence', async () => {
     const storage = memory()
     expect(preflightFreshV9(storage)).toEqual({ eligible: true, issue: 'none' })

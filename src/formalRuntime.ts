@@ -10,12 +10,15 @@ import type { V9PersistenceReceipt } from './data/storageV9'
 import type { FormalReceiptOperation } from './formalReceiptV9'
 import { APP_DATA_V10_KEY, V10_ACTIVATION_KEY, V10_BACKUP_PREFIX } from './data/v10Keys'
 import { checkV10Evidence, type V10LoadStatus } from './data/storageV10'
+import { APP_DATA_V11_KEY, V11_ACTIVATION_KEY, V11_BACKUP_PREFIX, V11_RESOLUTION_PREFIX } from './data/v11Keys'
+import { checkV11Evidence, type V11LoadStatus } from './data/storageV11'
 
 export type FormalRuntimeDecision =
   | { runtime: 'v7'; v9Status: 'absent' }
   | { runtime: 'v9'; v9Status: 'active' }
   | { runtime: 'v10'; v9Status: 'active' }
   | { runtime: 'blocked-v10'; v9Status: Exclude<V10LoadStatus, 'absent' | 'active'> | 'orphan-evidence' }
+  | { runtime: 'blocked-v11'; v9Status: V11LoadStatus | 'orphan-evidence' }
   | { runtime: 'blocked-v9'; v9Status: Exclude<V9LoadStatus, 'absent'>
     | 'unknown-evidence' | 'invalid-evidence' }
 
@@ -49,6 +52,17 @@ export function hasActiveFormalV9Structure(storage: RuntimeStorage): boolean {
  */
 export async function inspectFormalRuntime(storage: RuntimeStorage): Promise<FormalRuntimeDecision> {
   try {
+    let hasV11Artifact = storage.getItem(APP_DATA_V11_KEY) !== null
+      || storage.getItem(V11_ACTIVATION_KEY) !== null
+    for (let index = 0; index < storage.length; index += 1) {
+      if (storage.key(index)?.startsWith(V11_BACKUP_PREFIX)
+        || storage.key(index)?.startsWith(V11_RESOLUTION_PREFIX)) hasV11Artifact = true
+    }
+    if (hasV11Artifact) {
+      const v11 = await checkV11Evidence(storage)
+      // R5-D-5B never mounts a V11 production Host or silently falls back to V10.
+      return { runtime: 'blocked-v11', v9Status: v11.status === 'absent' ? 'orphan-evidence' : v11.status }
+    }
     let hasV10Artifact = storage.getItem(APP_DATA_V10_KEY) !== null
       || storage.getItem(V10_ACTIVATION_KEY) !== null
     for (let index = 0; index < storage.length; index += 1) {
@@ -85,6 +99,8 @@ export async function inspectFormalRuntime(storage: RuntimeStorage): Promise<For
 export function isV9RuntimeStorageKey(key: string | null): boolean {
   return key === null || key.startsWith(APP_DATA_V9_KEY) || key.startsWith(V9_BACKUP_PREFIX)
     || key.startsWith(APP_DATA_V10_KEY) || key.startsWith(V10_BACKUP_PREFIX)
+    || key.startsWith(APP_DATA_V11_KEY) || key.startsWith(V11_BACKUP_PREFIX)
+    || key.startsWith(V11_RESOLUTION_PREFIX)
 }
 
 export interface FormalV7AppController {

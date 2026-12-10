@@ -15,6 +15,7 @@ import {
   toFormalV9HostPort,
 } from './formalRuntime'
 import type { V9Host } from './hooks/useAppDataV9'
+import { APP_DATA_V11_KEY, V11_BACKUP_PREFIX } from './data/v11Keys'
 
 const document = JSON.stringify({ ...createEmptyAppDataV8(), schemaVersion: 9 })
 const createdAt = '2026-10-26T00:00:00.000Z'
@@ -29,6 +30,15 @@ const storage = (entries: [string, string][] = []) => {
     key: vi.fn((index: number) => [...values.keys()][index] ?? null),
   }
 }
+
+describe('V11 production gate', () => {
+  it('blocks even an orphan V11 evidence key before an older Host can mount', async () => {
+    expect(await inspectFormalRuntime(storage([[`${V11_BACKUP_PREFIX}orphan`, '{}']])))
+      .toEqual({ runtime: 'blocked-v11', v9Status: 'orphan-evidence' })
+    expect(await inspectFormalRuntime(storage([[APP_DATA_V11_KEY, '{}']])))
+      .toEqual({ runtime: 'blocked-v11', v9Status: 'incomplete' })
+  })
+})
 
 async function activeEvidence() {
   const sourceV8Raw = JSON.stringify(createEmptyAppDataV8())

@@ -95,7 +95,8 @@ export function FormalAppEntry() {
         return
       }
       const next = preflight.issue === 'read-error' ? null : await inspectFormalRuntime(localStorage)
-      if (next?.runtime === 'v10' || next?.runtime === 'blocked-v10') {
+      if (next?.runtime === 'v10' || next?.runtime === 'blocked-v10'
+        || next?.runtime === 'blocked-v11') {
         if (mounted && currentGeneration === generation) commit({ kind: 'runtime', decision: next })
         return
       }
@@ -116,7 +117,7 @@ export function FormalAppEntry() {
       if (current.kind === 'cancelled') return
       if (current.kind === 'fresh') {
         if (event.key !== null && !event.key.startsWith('aster-timetable-')
-          && !event.key.startsWith('toki-v9-')) return
+          && !event.key.startsWith('toki-v9-') && !event.key.startsWith('toki-v11-')) return
         generation += 1
         commit(blocked())
         return
@@ -125,13 +126,13 @@ export function FormalAppEntry() {
         if (event.key !== null && !isV9RuntimeStorageKey(event.key)
           && (TOKI_LEGACY_DATA_KEYS as readonly string[]).includes(event.key)) return
         if (event.key !== null && !event.key.startsWith('aster-timetable-')
-          && !event.key.startsWith('toki-v9-')) return
+          && !event.key.startsWith('toki-v9-') && !event.key.startsWith('toki-v11-')) return
         generation += 1
         commit(blocked())
         return
       }
       if (event.key !== null && !event.key.startsWith('aster-timetable-')
-        && !event.key.startsWith('toki-v9-')) return
+        && !event.key.startsWith('toki-v9-') && !event.key.startsWith('toki-v11-')) return
       refreshEpochRef.current += 1
       generation += 1
       if (current.kind === 'recovery') {
@@ -142,7 +143,8 @@ export function FormalAppEntry() {
       }
       if (current.kind === 'runtime' && current.decision.runtime === 'v9') {
         if (event.key === null || event.key?.startsWith('aster-timetable-data-v10')
-          || event.key?.startsWith('toki-v10-evidence:')) {
+          || event.key?.startsWith('toki-v10-evidence:') || event.key?.startsWith('aster-timetable-data-v11')
+          || event.key?.startsWith('toki-v11-evidence:')) {
           commit({ kind: 'runtime', decision: { runtime: 'blocked-v10', v9Status: 'incomplete' } })
           return
         }
@@ -199,6 +201,11 @@ export function FormalAppEntry() {
   if (state.kind === 'runtime' && state.decision.runtime === 'v7') return <App />
   if (state.kind === 'runtime' && state.decision.runtime === 'v9') return <FormalV9Composition />
   if (state.kind === 'runtime' && state.decision.runtime === 'v10') return <FormalV10Composition />
+  if (state.kind === 'runtime' && state.decision.runtime === 'blocked-v11') return <main role="alert">
+    <h1>Toki 資料安全檢查</h1>
+    <p>偵測到 V11 資料或未完成的升版證據。正式 V11 尚未啟用，已停止舊版寫入。</p>
+    <p>狀態：{state.decision.v9Status}。請保留本機資料並進行復原檢查。</p>
+  </main>
   if (state.kind === 'runtime' && state.decision.runtime === 'blocked-v10') return <FormalV10Recovery
     onRecovered={async () => {
       const checked = await inspectFormalRuntime(localStorage)

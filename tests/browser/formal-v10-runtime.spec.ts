@@ -180,6 +180,7 @@ test('V10 Formal JSON export and confirmed import use V10 bytes and protected ba
     await expect(modal.getByText('JSON schema version：10')).toBeVisible()
     await modal.getByRole('checkbox', { name: '我了解目前資料將被替換' }).check()
     await modal.getByRole('button', { name: '確認匯入' }).click()
+    await expect(modal).toBeHidden()
     const evidence = await page.evaluate(() => {
       const meta = JSON.parse(localStorage.getItem('aster-timetable-data-v10-activation-v1')!)
       return { operation: JSON.parse(localStorage.getItem(meta.evidenceKey)!).operation,
