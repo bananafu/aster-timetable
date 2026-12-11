@@ -17,6 +17,8 @@ const validAt = (v: string) => !Number.isNaN(Date.parse(v)) && new Date(v).toISO
 const minutes = (v: number) => Number.isSafeInteger(v) && v >= 0
 const positiveMinutes = (v: number) => minutes(v) && v > 0
 const scopeKeys = ['projectId', 'timetableId', 'teachingUnitId', 'classId', 'subjectId'] as const
+const scopeFields = ({ projectId, timetableId, teachingUnitId, classId, subjectId }: TeachingScopeV11): TeachingScopeV11 =>
+  ({ projectId, timetableId, teachingUnitId, classId, subjectId })
 const sameScope = (a: TeachingScopeV11, b: TeachingScopeV11) => scopeKeys.every((key) => a[key] === b[key])
 const refKey = (ref: TeachingSessionLessonRefV10) => JSON.stringify([ref.kind, ref.lessonId,
   ref.occurrenceDate, ref.overrideId ?? null])
@@ -156,7 +158,7 @@ export function assignOutlineV11(data: AppDataV11, input: {
   const priorDay = new Date(`${input.effectiveStart}T00:00:00Z`)
   priorDay.setUTCDate(priorDay.getUTCDate() - 1)
   const previousEnd = priorDay.toISOString().slice(0, 10)
-  const assignment: ClassOutlineAssignmentV11 = { id: input.id, ...input.scope,
+  const assignment: ClassOutlineAssignmentV11 = { id: input.id, ...scopeFields(input.scope),
     outlineId: outline.id, revisionId: input.revisionId,
     effectiveStart: input.effectiveStart, createdAt: input.at }
   return durable({ ...data, classOutlineAssignments: [
@@ -180,7 +182,7 @@ export function setUnitProgressV11(data: AppDataV11, input: {
   if (!previous) newId(data, input.id)
   return durable({ ...data, unitProgressStates: previous
     ? data.unitProgressStates.map((x) => x.id === previous.id ? { ...x, status: input.status, updatedAt: input.at } : x)
-    : [...data.unitProgressStates, { kind: 'outline-unit', id: input.id, ...input.scope,
+    : [...data.unitProgressStates, { kind: 'outline-unit', id: input.id, ...scopeFields(input.scope),
       assignmentId: input.assignmentId, unitId: input.unitId, status: input.status,
       createdAt: input.at, updatedAt: input.at }] })
 }
@@ -272,6 +274,9 @@ export function createTeachingSessionV11(data: AppDataV11, input: {
   validScope(data, input.scope); stamp(input.at); newId(data, input.id)
   if (!validDate(input.date) || !validDate(input.today) || input.date > input.today) fail('future-or-invalid-session-date')
   if (!input.unitRefs.length && !input.content.trim()) fail('unit-or-content-required')
+  const occurrence = input.lesson === null ? null : lessonOccurrence(data, input.scope, input.lesson, input.date)
+  if (occurrence && input.date === input.today
+    && Date.parse(`${input.date}T${occurrence.startTime}:00+08:00`) > Date.parse(input.at)) fail('future-session')
   const existing = input.lesson === null ? undefined : data.teachingTimeGroups.find((g) =>
     !g.retiredAt && sameScope(g, input.scope) && g.association.kind === 'lesson'
     && refKey(g.association.lesson) === refKey(input.lesson!))
@@ -283,9 +288,8 @@ export function createTeachingSessionV11(data: AppDataV11, input: {
     if (groupId === input.id) fail('duplicate-or-invalid-id')
     let snapshot: TimeSnapshotV11
     if (input.lesson !== null) {
-      const occurrence = lessonOccurrence(data, input.scope, input.lesson, input.date)
-      snapshot = { kind: 'scheduled', startTime: occurrence.startTime, endTime: occurrence.endTime,
-        timezone: 'Asia/Taipei', durationMinutes: minuteSpan(occurrence.startTime, occurrence.endTime), capturedAt: at }
+      snapshot = { kind: 'scheduled', startTime: occurrence!.startTime, endTime: occurrence!.endTime,
+        timezone: 'Asia/Taipei', durationMinutes: minuteSpan(occurrence!.startTime, occurrence!.endTime), capturedAt: at }
       if (input.actualMinutes !== undefined) fail('linked-duration-is-scheduled')
     } else {
       if (input.actualMinutes !== undefined && !positiveMinutes(input.actualMinutes)) fail('invalid-minutes')
@@ -294,7 +298,7 @@ export function createTeachingSessionV11(data: AppDataV11, input: {
     }
     const basis = duration(snapshot) === null ? null
       : standardBasis(data, input.scope, input.selectedStandardMinutes)
-    const group: TeachingTimeGroupV11 = { id: groupId, ...input.scope,
+    const group: TeachingTimeGroupV11 = { id: groupId, ...scopeFields(input.scope),
       association: input.lesson === null ? { kind: 'unlinked', sessionId: input.id }
         : { kind: 'lesson', lesson: structuredClone(input.lesson) },
       sourceLesson: input.lesson === null ? null : structuredClone(input.lesson), snapshot,
@@ -305,7 +309,7 @@ export function createTeachingSessionV11(data: AppDataV11, input: {
   } else if (input.actualMinutes !== undefined || input.selectedStandardMinutes !== undefined) {
     fail('existing-group-has-frozen-time')
   }
-  const session: TeachingSessionV11 = { id: input.id, ...input.scope, date: input.date,
+  const session: TeachingSessionV11 = { id: input.id, ...scopeFields(input.scope), date: input.date,
     lesson: input.lesson === null ? null : structuredClone(input.lesson),
     originalLesson: input.lesson === null ? null : structuredClone(input.lesson),
     timeGroupId: groupId, unitRefs: structuredClone(input.unitRefs), content: input.content,
@@ -393,6 +397,10 @@ export function relinkTeachingSessionV11(data: AppDataV11, input: {
   newId(data, input.newGroupId)
   const source = data.teachingTimeGroups.find((g) => g.id === old.timeGroupId)
   if (!source) fail('missing-time-group')
+  // A split would clone the full historical duration into both groups. Even a
+  // cancelled sibling could later restore and double-count that measurement.
+  if ((duration(source.snapshot) ?? 0) > 0 && data.teachingSessions.some((s) =>
+    s.id !== old.id && s.timeGroupId === source.id)) fail('source-time-group-split-conflict')
   const target: TeachingTimeGroupV11 = { ...structuredClone(source), id: input.newGroupId,
     association: input.newLesson === null ? { kind: 'unlinked', sessionId: old.id }
       : { kind: 'lesson', lesson: structuredClone(input.newLesson) },
@@ -416,6 +424,34 @@ export function relinkTeachingSessionV11(data: AppDataV11, input: {
       ? { ...g, retiredAt: input.at } : g) }
   }
   return durable(candidate)
+}
+
+/** Relink every member of one measurement atomically; measurement and original evidence remain unchanged. */
+export function relinkTeachingGroupV11(data: AppDataV11, input: {
+  groupId: string; expectedGroupRaw: string; expectedSessionsRaw: string
+  newLesson: TeachingSessionLessonRefV10; at: string; confirmed: true
+}): AppDataV11 {
+  const group = data.teachingTimeGroups.find((g) => g.id === input.groupId && !g.retiredAt)
+  const sessions = data.teachingSessions.filter((s) => s.timeGroupId === input.groupId)
+  if (!group || !sessions.length || input.confirmed !== true || JSON.stringify(group) !== input.expectedGroupRaw
+    || JSON.stringify(sessions) !== input.expectedSessionsRaw) fail('stale-time-group')
+  writable(data, group.projectId); stamp(input.at)
+  if (group.association.kind !== 'lesson' || exact(group.association.lesson, input.newLesson)) fail('same-or-unlinked-group')
+  const override = data.overrides.find((o) => o.id === input.newLesson.overrideId)
+  const targetDate = override?.action === 'move' ? override.target!.date : input.newLesson.occurrenceDate
+  lessonOccurrence(data, group, input.newLesson, targetDate)
+  if (data.teachingTimeGroups.some((g) => g.id !== group.id && !g.retiredAt && sameScope(g, group)
+    && g.association.kind === 'lesson' && refKey(g.association.lesson) === refKey(input.newLesson))) fail('target-time-group-conflict')
+  if (sessions.some((s) => input.at <= s.updatedAt)) fail('stale-session-time')
+  return durable({ ...data,
+    teachingTimeGroups: data.teachingTimeGroups.map((g) => g.id === group.id ? { ...g,
+      association: { kind: 'lesson', lesson: structuredClone(input.newLesson) }, updatedAt: input.at } : g),
+    teachingSessions: data.teachingSessions.map((s) => s.timeGroupId !== group.id ? s : { ...s,
+      lesson: structuredClone(input.newLesson), updatedAt: input.at,
+      audit: [...s.audit, { at: input.at, action: 'relink', previousRaw: JSON.stringify(s),
+        detail: JSON.stringify({ groupId: group.id, previousGroup: input.expectedGroupRaw,
+          sessionIds: sessions.map((member) => member.id), from: group.association, to: input.newLesson }) }] }),
+  })
 }
 
 /** Time correction is separate from relink and retains the former measurement as evidence. */

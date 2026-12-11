@@ -1,4 +1,6 @@
-import type { CSSProperties } from 'react'
+import { useEffect, useState, type CSSProperties, type DragEvent } from 'react'
+import { canDragScheduleLesson, createResolvedLessonDragIntent, type LessonDragIntent, type ScheduleDragUnit } from '../lib/lessonDrag'
+import { LessonDropTargets } from './LessonDropTargets'
 import { CalendarDays, CheckCircle2, ListTodo, Sparkles } from 'lucide-react'
 import { addDays, formatShortDate, toDateKey } from '../lib/date'
 import { useLocalTodayKey } from '../hooks/useLocalTodayKey'
@@ -21,6 +23,10 @@ interface LegacyProps {
 }
 
 interface ResolvedProps {
+  projectId?: string
+  timetableId?: string
+  dragUnits?: readonly ScheduleDragUnit[]
+  onLessonDrop?: (intent: LessonDragIntent) => void
   mode: 'resolved'
   weekStart: Date
   readStatus: V9ReadStatus
@@ -42,7 +48,8 @@ function eventLabel(event: ScheduleDisplayEvent) {
   return event.type === 'meeting' ? '會議' : event.type === 'activity' ? '活動' : '待辦'
 }
 
-function CourseItem({ lesson, onLessonClick, onOneOffClick, readOnly }: { lesson: ScheduleDisplayOccurrence;
+function CourseItem({ lesson, onLessonClick, onOneOffClick, readOnly, onDragStart, onDragEnd, onDrop }: { lesson: ScheduleDisplayOccurrence;
+  onDragStart?: (event: DragEvent<HTMLButtonElement>) => void; onDragEnd?: () => void; onDrop?: () => void
   onLessonClick?: LegacyProps['onLessonClick']; onOneOffClick?: LegacyProps['onOneOffClick']; readOnly: boolean }) {
   const cancelled = lesson.kind === 'recurring' && lesson.status === 'cancelled'
   const status = cancelled ? '已取消' : lesson.kind === 'one-off'
@@ -55,7 +62,10 @@ function CourseItem({ lesson, onLessonClick, onOneOffClick, readOnly }: { lesson
   const label = readOnly
     ? `課程 ${lesson.subjectName}・${lesson.className}${status ? `・${status}` : ''}`
     : `${lesson.kind === 'one-off' ? '編輯單日課程' : '編輯'} ${lesson.subjectName}・${lesson.className}${cancelled ? '・已取消' : ''}`
-  return <button type="button" className={`overview-course ${cancelled ? 'is-cancelled' : ''}`} style={{ '--subject-color': lesson.subjectColor } as CSSProperties} aria-label={label} onClick={onClick} disabled={!onClick}>
+  return <button type="button" className={`overview-course ${cancelled ? 'is-cancelled' : ''}`} style={{ '--subject-color': lesson.subjectColor } as CSSProperties} aria-label={label} onClick={onClick} disabled={!onClick}
+    draggable={Boolean(onDragStart)} onDragStart={onDragStart} onDragEnd={onDragEnd}
+    onDragOver={onDrop ? (event) => event.preventDefault() : undefined}
+    onDrop={onDrop ? (event) => { event.preventDefault(); event.stopPropagation(); onDrop() } : undefined}>
     <span className="overview-time">{lesson.startTime}–{lesson.endTime}</span>
     <strong>{lesson.subjectName}</strong>
     <span>{lesson.className}</span>
@@ -95,6 +105,15 @@ export function OverviewCalendar(props: Props) {
   const { weekStart } = props
   const dates = Array.from({ length: 7 }, (_, index) => addDays(weekStart, index - 1))
   const resolved = props.mode === 'resolved'
+  const [dragged, setDragged] = useState<ScheduleDisplayOccurrence | null>(null)
+  const [dragFeedback, setDragFeedback] = useState('')
+  const dragScope = resolved ? `${props.projectId}:${props.timetableId}` : ''
+  useEffect(() => { setDragged(null); setDragFeedback('') }, [dragScope])
+  useEffect(() => {
+    const cancel = (event: KeyboardEvent) => { if (event.key === 'Escape') setDragged(null) }
+    window.addEventListener('keydown', cancel)
+    return () => window.removeEventListener('keydown', cancel)
+  }, [])
   const todayKey = useLocalTodayKey(resolved)
   const message = resolved ? scheduleReadStatusMessage(props.readStatus) : null
   if (message) return <div className="cross-school-empty">{message}</div>
@@ -109,7 +128,17 @@ export function OverviewCalendar(props: Props) {
     .filter((event) => event.projectId === props.projectId || event.projectId === null)
     .map(legacyEvent).filter((event): event is ScheduleDisplayEvent => event !== null)
   const bars = resolved ? activityBarRows(events, resolvedDays.map((day) => toDateKey(day.date))) : []
-  return <div className="overview-calendar-scroll"><div className="overview-calendar" aria-label="本週行事曆">
+  const dragUnit = resolved ? props.dragUnits?.find((u) => u.id === dragged?.teachingUnitId) : undefined
+  const previewDrop = (date: string, period: number) => createResolvedLessonDragIntent(dragged!, dragUnit,
+    resolvedDays, resolved ? props.projectId : undefined, resolved ? props.timetableId : undefined, date, period)
+  const drop = (date: string, period: number) => {
+    if (!dragged || !resolved || !props.onLessonDrop) return
+    const result = previewDrop(date, period)
+    setDragged(null)
+    if (!result.valid) { setDragFeedback(result.reason); return }
+    setDragFeedback(''); props.onLessonDrop(result.intent)
+  }
+  return <>{dragFeedback && <p className="drag-status warning" role="status">{dragFeedback}</p>}<div className="overview-calendar-scroll"><div className="overview-calendar" aria-label="本週行事曆">
     {resolvedDays.map(({ date, lessons }, index) => {
       const dateKey = toDateKey(date)
       const barSegments = bars.map((row) => row[index])
@@ -124,12 +153,21 @@ export function OverviewCalendar(props: Props) {
         <ActivityBarSegments segments={barSegments} onActivityClick={resolved ? props.onActivityClick : undefined} />
         <div className="overview-day-items">{items.length ? items.map((item) => item.kind === 'course'
           ? <CourseItem key={item.lesson.key} lesson={item.lesson}
+            onDragStart={resolved && props.onLessonDrop && canDragScheduleLesson(item.lesson) ? (event) => {
+              event.dataTransfer.setData('text/plain', item.lesson.id); event.dataTransfer.effectAllowed = 'move'; setDragged(item.lesson)
+            } : undefined} onDragEnd={() => setDragged(null)}
+            onDrop={dragged && canDragScheduleLesson(item.lesson) ? () => {
+              const period = dragUnit?.periods.find((p) => p.startTime === item.lesson.startTime && p.endTime === item.lesson.endTime)
+              drop(dateKey, period?.id ?? -1)
+            } : undefined}
             onLessonClick={props.onLessonClick}
             onOneOffClick={props.onOneOffClick}
             readOnly={resolved && !props.onLessonClick && !props.onOneOffClick} />
           : <EventItem key={item.event.id} event={item.event} />) : barSegments.some(Boolean) ? null
             : <p className="overview-day-empty">無行程</p>}</div>
+        {dragged && dragUnit && <LessonDropTargets date={dateKey} unit={dragUnit}
+          preview={(id) => previewDrop(dateKey, id)} onDrop={(id) => drop(dateKey, id)} />}
       </section>
     })}
-  </div></div>
+  </div></div></>
 }

@@ -10,6 +10,7 @@ export type V11HostState = { status: 'loading' | 'blocked'; snapshot: null; erro
 export function useAppDataV11(storage: Store): {
   state: V11HostState
   host: ReturnType<typeof createTeachingHostV11>
+  pending: boolean
   refresh: () => Promise<V11HostState>
   run: (operation: (host: ReturnType<typeof createTeachingHostV11>,
     snapshot: V11HostSnapshot) => Promise<V11Receipt>) => Promise<V11Receipt>
@@ -18,6 +19,8 @@ export function useAppDataV11(storage: Store): {
   const [state, setState] = useState<V11HostState>({ status: 'loading', snapshot: null, error: null })
   const stateRef = useRef(state)
   const epoch = useRef(0)
+  const pendingRef = useRef(false)
+  const [pending, setPending] = useState(false)
   stateRef.current = state
   const refresh = useCallback(async () => {
     const generation = ++epoch.current
@@ -48,7 +51,9 @@ export function useAppDataV11(storage: Store): {
   const run = useCallback(async (operation: (host: ReturnType<typeof createTeachingHostV11>,
     snapshot: V11HostSnapshot) => Promise<V11Receipt>): Promise<V11Receipt> => {
     const visible = stateRef.current
-    if (visible.status !== 'active') throw new Error('v11-host-blocked')
+    if (visible.status !== 'active' || pendingRef.current) throw new Error('v11-host-blocked')
+    pendingRef.current = true; setPending(true)
+    try {
     const checked = await host.read()
     if (checked.expected.raw !== visible.snapshot.expected.raw
       || checked.expected.metadataRaw !== visible.snapshot.expected.metadataRaw) {
@@ -65,6 +70,7 @@ export function useAppDataV11(storage: Store): {
       await refresh()
       throw error
     }
+    } finally { pendingRef.current = false; setPending(false) }
   }, [host, refresh])
-  return { state, host, refresh, run }
+  return { state, host, pending, refresh, run }
 }

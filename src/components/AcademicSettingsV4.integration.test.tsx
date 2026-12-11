@@ -55,7 +55,7 @@ describe('AcademicSettingsV4 class roster', () => {
     expect(updated.periods).toEqual(originalPeriods)
   })
 
-  it('逐筆顯示舊資料中的重複學制與 ID，不自動選取或寫入', () => {
+  it('逐筆保留舊資料中的重複學制與 ID，不在畫面露出內部識別碼、不自動選取或寫入', () => {
     const data = migrateV3ToV4(structuredClone(initialData)); const setData = vi.fn()
     const unit = data.teachingUnits[0]
     data.teachingUnits.push({ ...unit, id: 'duplicate-unit', name: `${unit.name}舊設定` })
@@ -64,7 +64,7 @@ describe('AcademicSettingsV4 class roster', () => {
 
     expect(screen.getByTestId(`teaching-unit-${unit.id}`)).toBeTruthy()
     expect(screen.getByTestId('teaching-unit-duplicate-unit')).toBeTruthy()
-    expect(screen.getByText('TeachingUnit ID duplicate-unit')).toBeTruthy()
+    expect(screen.queryByText('TeachingUnit ID duplicate-unit')).toBeNull()
     expect(screen.getAllByText('重複學制資料')).toHaveLength(2)
     expect((screen.getAllByRole('button', { name: '儲存學制設定' })[0] as HTMLButtonElement).disabled).toBe(true)
     expect(setData).not.toHaveBeenCalled()

@@ -3,7 +3,7 @@ import { V9_AUTO_BACKUP_PREFIX, type V9HighRiskOperation,
   type V9PersistenceReceipt } from './data/storageV9'
 import type { AppDataV9 } from './types/v9'
 
-export type FormalReceiptOperation = V9HighRiskOperation | 'delete-event'
+export type FormalReceiptOperation = V9HighRiskOperation | 'delete-event' | 'delete-school' | 'delete-teaching-unit'
 
 /** V10 ports verify the actual V10 bytes; legacy V9 ports retain their exact receipt contract. */
 export async function verifyFormalReceiptV9(receipt: V9PersistenceReceipt, confirmed: AppDataV9,

@@ -8,6 +8,7 @@ import type { AppDataV4 } from './types'
 import type { AppDataV9 } from './types/v9'
 import type { V9PersistenceReceipt } from './data/storageV9'
 import type { FormalReceiptOperation } from './formalReceiptV9'
+import type { AcademicResourceDeleteAuthorizationV9 } from './data/managementV9'
 import { APP_DATA_V10_KEY, V10_ACTIVATION_KEY, V10_BACKUP_PREFIX } from './data/v10Keys'
 import { checkV10Evidence, type V10LoadStatus } from './data/storageV10'
 import { APP_DATA_V11_KEY, V11_ACTIVATION_KEY, V11_BACKUP_PREFIX, V11_RESOLUTION_PREFIX } from './data/v11Keys'
@@ -123,6 +124,8 @@ export function useFormalV7AppController(): FormalV7AppController {
  * mount the Host or perform a write. Event deletion uses only the dedicated Host capability.
  */
 export type FormalV9HostPort = {
+  configureCreatedSubjects?: boolean
+  deleteAcademicResourceInternal?: (authorization: AcademicResourceDeleteAuthorizationV9) => Promise<V9PersistenceReceipt>
   document: V9Host['data']
   status: V9Host['status']
   writable: V9Host['writable']

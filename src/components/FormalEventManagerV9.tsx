@@ -5,6 +5,8 @@ import type { useFormalEventManagementV9Adapter } from '../hooks/useFormalEventM
 import { toDateKey } from '../lib/date'
 import { FiveMinuteTimeField } from './FiveMinuteTimeField'
 import { Modal } from './Modal'
+const unitDisplay = (unit?: AppDataV9['teachingUnits'][number]) => !unit ? '無效'
+  : unit.schoolLevel === 'junior-high' ? '國中部' : unit.schoolLevel === 'senior-high' ? '高中部' : '其他'
 
 type Port = ReturnType<typeof useFormalEventManagementV9Adapter>
 type Kind = 'meeting' | 'activity'
@@ -188,15 +190,15 @@ export function FormalEventManagerV9({ data, selection, revision, events, port, 
           onChange={(event) => setSelectedUnitId(event.target.value)}>
           <option value="">請選擇學制</option>
           {eligibleUnits.map((unit) => <option key={unit.id} value={unit.id}>
-            {data.schools.find((school) => school.id === unit.schoolId)?.name}・{unit.name}</option>)}
+            {data.schools.find((school) => school.id === unit.schoolId)?.name}・{unitDisplay(unit)}</option>)}
         </select></label>}
       {stage === 'create' && eligibleUnits.length === 0
         && <p className="form-error full" role="alert">此日期沒有可用的學制。</p>}
       {stage === 'create' && eligibleUnits.length > 1 && !chosenUnitId
         && <p className="form-error full" role="alert">請明確選擇此事件所屬的學制。</p>}
       {stage === 'create' && eligibleUnits.length === 1
-        && <p className="full">所屬學制：{eligibleUnits[0].name}</p>}
-      {stage === 'edit' && <p className="full">所屬學制：{units.find((unit) => unit.id === draft.teachingUnitId)?.name ?? '無效'}</p>}
+        && <p className="full">所屬學制：{unitDisplay(eligibleUnits[0])}</p>}
+      {stage === 'edit' && <p className="full">所屬學制：{unitDisplay(units.find((unit) => unit.id === draft.teachingUnitId))}</p>}
       {!scopeCurrent && <p className="form-error full" role="alert">已切換課表；請關閉後重新開啟事件。</p>}
       {revision !== baseRevision && <p className="form-error full" role="alert">事件資料已更新；請關閉後重新開啟。</p>}
       {error && <p className="form-error full" role="alert">{error}</p>}

@@ -81,6 +81,10 @@ export function useFormalAcademicSettingsV9Adapter(host: FormalV9HostPort,
   }, [controller, onSelectionChange])
 
   const actions = useMemo(() => ({
+    deleteSchool: controller?.actions.deleteSchool ? (id: string) => execute(
+      (current) => current.actions.deleteSchool!(id, true), '已儲存：已刪除學校。') : undefined,
+    deleteTeachingUnit: controller?.actions.deleteTeachingUnit ? (id: string) => execute(
+      (current) => current.actions.deleteTeachingUnit!(id, true), '已儲存：已刪除學制。') : undefined,
     createSchool: (draft: SchoolV8Draft) => execute((current) => current.actions.createSchool(draft),
       '已儲存：已新增學校。'),
     createSchoolWithTeachingUnit: (school: SchoolV8Draft, input: FormalTeachingUnitV9Input) =>
@@ -92,7 +96,7 @@ export function useFormalAcademicSettingsV9Adapter(host: FormalV9HostPort,
       (current) => current.actions.createTeachingUnit(schoolId, input), '已儲存：已新增學制。'),
     updateTeachingUnit: (teachingUnitId: string, draft: TeachingUnitV8Draft) => execute(
       (current) => current.actions.updateTeachingUnit(teachingUnitId, draft), '已儲存：已更新學制設定。'),
-  }), [execute])
+  }), [execute, controller?.actions.deleteSchool, controller?.actions.deleteTeachingUnit])
 
   return { runtime: 'v9' as const, selection, view,
     schools: view?.schools ?? [], teachingUnits: view?.teachingUnits ?? [],

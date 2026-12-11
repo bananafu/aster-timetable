@@ -335,7 +335,8 @@ describe('V8 Preview teacher-owned Subject library', () => {
     fireEvent.click(addMath)
     await waitFor(() => expect(JSON.parse(localStorage.getItem(APP_DATA_V9_KEY)!).subjects).toHaveLength(1))
     expect(screen.getByRole('dialog', { name: '教師科目管理' })).toBeTruthy()
-    expect(screen.getByText('已加入預設科目「數學」，資料已保存。')).toBeTruthy()
+    // Canonical bytes are written before the receipt verification and UI commit finish.
+    await waitFor(() => expect(screen.getByText('已加入預設科目「數學」，資料已保存。')).toBeTruthy())
     const first = JSON.parse(localStorage.getItem(APP_DATA_V9_KEY)!)
     expect(first.subjects[0]).toMatchObject({ projectId, timetableId: 'teacher-a', name: '數學' })
     expect(first.subjects[0].id).not.toBe('core.mathematics')
@@ -347,6 +348,7 @@ describe('V8 Preview teacher-owned Subject library', () => {
     fireEvent.change(screen.getByLabelText('搜尋科目'), { target: { value: '班級活動' } })
     fireEvent.click(screen.getByRole('button', { name: '加入預設科目 班會' }))
     await waitFor(() => expect(JSON.parse(localStorage.getItem(APP_DATA_V9_KEY)!).subjects).toHaveLength(2))
+    await waitFor(() => expect(screen.getByText('已加入預設科目「班會」，資料已保存。')).toBeTruthy())
     expect(JSON.parse(localStorage.getItem(APP_DATA_V9_KEY)!).teachingUnitSubjects).toHaveLength(2)
     expect(screen.getByRole('dialog', { name: '教師科目管理' })).toBeTruthy()
   })

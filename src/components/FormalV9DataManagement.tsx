@@ -2,7 +2,7 @@ import { useRef, useState, type ChangeEvent } from 'react'
 import { createVerifiedV9JsonDownload } from '../formalV9JsonTransfer'
 
 export type PreparedFormalJson = {
-  candidate: { fileName: string; identity: string; schemaVersion: 9 | 10;
+  candidate: { fileName: string; identity: string; schemaVersion: 9 | 10 | 11;
     summary: { projects: number; timetables: number; recurringLessons: number;
       oneOffLessons: number; events: number } }
   current: { projects: number; timetables: number; recurringLessons: number;
@@ -17,7 +17,7 @@ export type FormalJsonTransfer = {
 
 type Props = {
   transfer: FormalJsonTransfer
-  version?: 9 | 10
+  version?: 9 | 10 | 11
   disabled: boolean
   onImported: () => void
 }

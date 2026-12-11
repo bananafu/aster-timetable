@@ -8,12 +8,13 @@ import { APP_DATA_V11_KEY, V11_ACTIVATION_KEY, V11_BACKUP_PREFIX, V11_RESOLUTION
 import { isCompatibleAppDataV11, isSafeAppDataV11Update } from './validators/v11'
 import { withV8StorageLock } from './v8Coordination'
 import type { AppDataV11 } from '../types/v11'
+import { isSafeManagementV11, managementOperationsV11, type V11ManagementOperation } from './managementV11'
 
 export { APP_DATA_V11_KEY, V11_ACTIVATION_KEY, V11_BACKUP_PREFIX, V11_RESOLUTION_PREFIX } from './v11Keys'
 type Digest = `sha256:${string}`
 type Store = Pick<Storage, 'getItem' | 'setItem' | 'removeItem' | 'key' | 'length'>
 export type V11Operation = 'migration' | 'fresh' | 'ordinary-update' | 'delete-teaching-session'
-  | 'import-json' | 'restore'
+  | 'import-json' | 'restore' | V11ManagementOperation
 export interface V11Evidence {
   kind: 'v11-transaction-evidence'
   attemptId: string
@@ -70,7 +71,7 @@ const iso = (v: unknown): v is string => typeof v === 'string'
   && !Number.isNaN(Date.parse(v)) && new Date(v).toISOString() === v
 const exactKeys = (v: Record<string, unknown>, keys: string[]) =>
   Object.keys(v).length === keys.length && Object.keys(v).every((key) => keys.includes(key))
-const operations: V11Operation[] = ['migration', 'fresh', 'ordinary-update', 'delete-teaching-session', 'import-json', 'restore']
+const operations: V11Operation[] = ['migration', 'fresh', 'ordinary-update', 'delete-teaching-session', 'import-json', 'restore', ...managementOperationsV11]
 
 export function parseAppDataV11Raw(raw: string): AppDataV11 {
   let value: unknown
@@ -251,7 +252,7 @@ async function rotateCommittedV11Backups(storage: Store): Promise<void> {
     let evidence: V11Evidence
     try { evidence = parseV11EvidenceRaw(evidenceRaw, meta) } catch { break }
     if (evidence.nextRaw !== currentRaw || await fingerprintV7Raw(currentRaw) !== meta.documentDigest) break
-    if (evidence.operation === 'ordinary-update') ordinary.push(meta.evidenceKey)
+    if (evidence.operation === 'ordinary-update' || evidence.operation === 'management-update') ordinary.push(meta.evidenceKey)
     if (!evidence.previousRaw || !evidence.previousMetadataRaw) break
     let previous: V11Activation
     try { previous = parseV11ActivationRaw(evidence.previousMetadataRaw) } catch { break }
@@ -362,6 +363,7 @@ async function beginActivation(storage: Store, operation: 'migration' | 'fresh',
 export async function persistAppDataV11(storage: Store, current: AppDataV11,
   mutation: (verified: AppDataV11) => AppDataV11, expected: V11Expected,
   operation: Exclude<V11Operation, 'migration' | 'fresh'> = 'ordinary-update'): Promise<V11Receipt> {
+  if (!operations.includes(operation)) throw new V11PersistenceError('invalid-operation')
   return withV8StorageLock(async () => {
     const loaded = await checkV11Evidence(storage)
     if (loaded.status !== 'active' || !loaded.document || !loaded.raw || !loaded.metadata
@@ -370,7 +372,9 @@ export async function persistAppDataV11(storage: Store, current: AppDataV11,
       || JSON.stringify(current) !== JSON.stringify(loaded.document)) throw new V11PersistenceError('stale-or-diverged')
     const next = mutation(structuredClone(loaded.document))
     if (!isCompatibleAppDataV11(next) || operation === 'ordinary-update'
-      && !isSafeAppDataV11Update(loaded.document, next)) throw new V11PersistenceError('unsafe-update')
+      && !isSafeAppDataV11Update(loaded.document, next)
+      || managementOperationsV11.includes(operation as V11ManagementOperation)
+        && !isSafeManagementV11(loaded.document, next, operation as V11ManagementOperation)) throw new V11PersistenceError('unsafe-update')
     const nextRaw = JSON.stringify(next)
     const nextDigest = await fingerprintV7Raw(nextRaw)
     const attemptId = crypto.randomUUID()

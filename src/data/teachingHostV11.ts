@@ -1,9 +1,16 @@
 import type { AppDataV11 } from '../types/v11'
+import type { AppDataV9 } from '../types/v9'
+import { deleteAcademicResourceV9, type AcademicResourceDeleteAuthorizationV9 } from './managementV9'
+import { managementOperationsV11, mergeManagementV11, type V11ManagementOperation } from './managementV11'
+import { projectV11ToV9 } from './validators/v11'
+import { prepareEventDeletionV9, type EventV9DeleteAuthorization } from './eventMutationsV9'
+import { withV8StorageLock } from './v8Coordination'
+import { fingerprintV7Raw } from './activationV8'
 import { checkV11Evidence, persistAppDataV11, type V11Expected, type V11Receipt,
-  V11PersistenceError } from './storageV11'
+  V11PersistenceError, prepareV11Replacement, importAppDataV11 } from './storageV11'
 import { assignOutlineV11, copyOutlineV11, correctTeachingTimeV11, createOutlineV11,
   createTeachingSessionV11, editTeachingSessionV11, permanentlyDeleteTeachingSessionV11,
-  publishOutlineRevisionV11, relinkTeachingSessionV11, setManualAllocationV11,
+  publishOutlineRevisionV11, relinkTeachingSessionV11, relinkTeachingGroupV11, setManualAllocationV11,
   setTeachingSessionStatusV11, setUnitProgressV11 } from './teachingDomainV11'
 
 type Store = Pick<Storage, 'getItem' | 'setItem' | 'removeItem' | 'key' | 'length'>
@@ -32,6 +39,31 @@ export function createTeachingHostV11(storage: Store) {
   }
   return {
     read,
+    exportVerified: () => withV8StorageLock(async () => {
+      const base = await read(), digest = await fingerprintV7Raw(base.expected.raw)
+      const after = await read()
+      if (after.expected.raw !== base.expected.raw || after.expected.metadataRaw !== base.expected.metadataRaw) throw new Error('stale-export')
+      return { raw: base.expected.raw, revision: base.expected.revision, digest }
+    }),
+    prepareImport: (snapshot: V11HostSnapshot, raw: string) => prepareV11Replacement(storage, raw, snapshot.expected),
+    importJson: (snapshot: V11HostSnapshot, raw: string, identity: `sha256:${string}`) =>
+      importAppDataV11(storage, snapshot.data, raw, snapshot.expected, { identity, acknowledged: true }),
+    manage: async (snapshot: V11HostSnapshot, produce: (current: AppDataV9) => AppDataV9,
+      operation: V11ManagementOperation = 'management-update') => {
+      if (!managementOperationsV11.includes(operation) || ['delete-event', 'delete-school', 'delete-teaching-unit'].includes(operation)) throw new Error('use-authorized-management-operation')
+      return persistAppDataV11(storage, snapshot.data,
+        (data) => mergeManagementV11(data, produce(projectV11ToV9(data))), snapshot.expected, operation)
+    },
+    deleteAcademicResource: (snapshot: V11HostSnapshot, authorization: AcademicResourceDeleteAuthorizationV9) =>
+      persistAppDataV11(storage, snapshot.data, (data) => {
+        if (authorization.originalRevision !== snapshot.expected.revision) throw new Error('stale-academic-authorization')
+        return mergeManagementV11(data, deleteAcademicResourceV9(projectV11ToV9(data), authorization))
+      }, snapshot.expected, authorization.kind === 'school' ? 'delete-school' : 'delete-teaching-unit'),
+    deleteEvent: (snapshot: V11HostSnapshot, authorization: EventV9DeleteAuthorization) =>
+      persistAppDataV11(storage, snapshot.data, (data) => {
+        if (authorization.originalRevision !== snapshot.expected.revision) throw new Error('stale-event-authorization')
+        return mergeManagementV11(data, prepareEventDeletionV9(projectV11ToV9(data), authorization))
+      }, snapshot.expected, 'delete-event'),
     createOutline: (snapshot: V11HostSnapshot, input: First<typeof createOutlineV11>) =>
       apply(snapshot, (data) => createOutlineV11(data, input)),
     publishOutline: (snapshot: V11HostSnapshot, input: First<typeof publishOutlineRevisionV11>) =>
@@ -40,6 +72,9 @@ export function createTeachingHostV11(storage: Store) {
       apply(snapshot, (data) => copyOutlineV11(data, input)),
     assignOutline: (snapshot: V11HostSnapshot, input: First<typeof assignOutlineV11>) =>
       apply(snapshot, (data) => assignOutlineV11(data, input)),
+    // One user-confirmed class selection is persisted atomically through the same Host.
+    assignOutlines: (snapshot: V11HostSnapshot, inputs: Array<First<typeof assignOutlineV11>>) =>
+      apply(snapshot, (data) => inputs.reduce((next, input) => assignOutlineV11(next, input), data)),
     setUnitProgress: (snapshot: V11HostSnapshot, input: First<typeof setUnitProgressV11>) =>
       apply(snapshot, (data) => setUnitProgressV11(data, input)),
     createSession: (snapshot: V11HostSnapshot, input: Omit<First<typeof createTeachingSessionV11>, 'today'>) =>
@@ -50,6 +85,8 @@ export function createTeachingHostV11(storage: Store) {
       apply(snapshot, (data) => setTeachingSessionStatusV11(data, input)),
     relinkSession: (snapshot: V11HostSnapshot, input: First<typeof relinkTeachingSessionV11>) =>
       apply(snapshot, (data) => relinkTeachingSessionV11(data, input)),
+    relinkGroup: (snapshot: V11HostSnapshot, input: First<typeof relinkTeachingGroupV11>) =>
+      apply(snapshot, (data) => relinkTeachingGroupV11(data, input)),
     correctTime: (snapshot: V11HostSnapshot, input: First<typeof correctTeachingTimeV11>) =>
       apply(snapshot, (data) => correctTeachingTimeV11(data, input)),
     setManualAllocation: (snapshot: V11HostSnapshot, input: First<typeof setManualAllocationV11>) =>

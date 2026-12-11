@@ -26,14 +26,16 @@ const draftFromUnit = (unit: TeachingUnit): TeachingUnitDraft => ({
   weekCycle: { ...unit.weekCycle },
 })
 
-export function AcademicSchoolEditor({ school, units, readOnly, unitCreation, onUpdate,
-  onDelete, onUpdateUnit, onDeleteUnit, onError }: {
+export function AcademicSchoolEditor({ school, units, readOnly, unitCreation, onUpdate, hideTeachingUnitNames = false,
+  onDelete, onRequestDelete, onUpdateUnit, onDeleteUnit, onError }: {
   school: School
+  hideTeachingUnitNames?: boolean
   units: TeachingUnit[]
   readOnly: boolean
   unitCreation: ReactNode
   onUpdate: UpdateSchool
   onDelete?: () => void | Promise<unknown>
+  onRequestDelete?: () => void
   onUpdateUnit: (unit: TeachingUnit, draft: TeachingUnitDraft) => void | Promise<unknown>
   onDeleteUnit?: (unit: TeachingUnit) => void | Promise<unknown>
   onError: (message: string) => void
@@ -60,10 +62,11 @@ export function AcademicSchoolEditor({ school, units, readOnly, unitCreation, on
         disabled={readOnly || busy} /></label>
       <button type="submit" disabled={readOnly || busy}>儲存學校</button>
       <button type="button" className="danger-outline" disabled={readOnly || busy || !onDelete}
-        onClick={() => { if (onDelete && window.confirm(`確定刪除「${school.name}」？`)) void run(onDelete) }}>刪除</button>
+        onClick={() => { if (onRequestDelete) onRequestDelete(); else if (onDelete && window.confirm(`確定刪除「${school.name}」？`)) void run(onDelete) }}>刪除</button>
     </form>
     <div className="school-unit-list">{units.length > 0 ? units.map((unit) =>
       <AcademicTeachingUnitEditor key={unit.id} unit={unit} duplicate={duplicateLevels.has(unit.schoolLevel)}
+        hideTeachingUnitNames={hideTeachingUnitNames}
         readOnly={readOnly} onUpdate={(next) => onUpdateUnit(unit, next)}
         onDelete={onDeleteUnit ? () => onDeleteUnit(unit) : undefined} onError={onError} />)
       : <p className="settings-empty">尚未建立學制設定。</p>}</div>
@@ -71,7 +74,8 @@ export function AcademicSchoolEditor({ school, units, readOnly, unitCreation, on
   </article>
 }
 
-export function AcademicTeachingUnitEditor({ unit, duplicate, readOnly, onUpdate, onDelete, onError }: {
+export function AcademicTeachingUnitEditor({ unit, duplicate, readOnly, onUpdate, onDelete, onError, hideTeachingUnitNames = false }: {
+  hideTeachingUnitNames?: boolean
   unit: TeachingUnit
   duplicate: boolean
   readOnly: boolean
@@ -84,6 +88,7 @@ export function AcademicTeachingUnitEditor({ unit, duplicate, readOnly, onUpdate
   const [busy, setBusy] = useState(false)
   useEffect(() => setDraft(JSON.parse(unitFingerprint) as TeachingUnitDraft), [unitFingerprint])
   const label = unit.schoolLevel === 'other' ? unit.name : levelLabel[unit.schoolLevel]
+  const fieldLabel = hideTeachingUnitNames ? label : unit.id
   const run = async (operation: () => void | Promise<unknown>, allowDuplicate = false) => {
     if (busy || readOnly || (duplicate && !allowDuplicate)) return
     setBusy(true)
@@ -98,36 +103,36 @@ export function AcademicTeachingUnitEditor({ unit, duplicate, readOnly, onUpdate
     }
     void run(() => onUpdate(draft))
   }}>
-    <div className="teaching-unit-heading"><div><strong>{label}</strong><small>TeachingUnit ID {unit.id}</small></div>
+    <div className="teaching-unit-heading"><div><strong>{label}</strong></div>
       {duplicate && <span className="duplicate-unit-badge">重複學制資料</span>}</div>
     {duplicate && <p className="form-warning">此校有多筆相同學制。資料已逐筆保留；既有更新函式無法安全修改重複項目，本階段不會自動合併、刪除、改 ID 或代選其中一筆。</p>}
     <div className="unit-editor-grid">
-      {draft.schoolLevel === 'other' && <label>自訂學制名稱<input aria-label={`${unit.id}自訂學制名稱`}
+      {draft.schoolLevel === 'other' && <label>自訂學制名稱<input aria-label={`${fieldLabel}自訂學制名稱`}
         value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })}
         required disabled={duplicate || readOnly || busy} /></label>}
       <label>學制<span className="readonly-field">{levelLabel[draft.schoolLevel]}</span></label>
-      <label>起始日<input aria-label={`${unit.id}起始日`} type="date" value={draft.startDate}
+      <label>起始日<input aria-label={`${fieldLabel}起始日`} type="date" value={draft.startDate}
         onChange={(event) => setDraft({ ...draft, startDate: event.target.value })}
         required disabled={duplicate || readOnly || busy} /></label>
-      <label>結束日<input aria-label={`${unit.id}結束日`} type="date" value={draft.endDate}
+      <label>結束日<input aria-label={`${fieldLabel}結束日`} type="date" value={draft.endDate}
         onChange={(event) => setDraft({ ...draft, endDate: event.target.value })}
         required disabled={duplicate || readOnly || busy} /></label>
     </div>
-    <div className="week-cycle-editor"><label><input aria-label={`${unit.id}啟用 A/B 週`} type="checkbox"
+    <div className="week-cycle-editor"><label><input aria-label={`${fieldLabel}啟用 A/B 週`} type="checkbox"
       checked={draft.weekCycle.enabled} onChange={(event) => setDraft({ ...draft,
         weekCycle: { ...draft.weekCycle, enabled: event.target.checked } })}
       disabled={duplicate || readOnly || busy} />啟用 A/B 週</label>
-      <label>基準日期<input aria-label={`${unit.id}基準日期`} type="date" value={draft.weekCycle.anchorDate}
+      <label>基準日期<input aria-label={`${fieldLabel}基準日期`} type="date" value={draft.weekCycle.anchorDate}
         onChange={(event) => setDraft({ ...draft, weekCycle: { ...draft.weekCycle, anchorDate: event.target.value } })}
         disabled={duplicate || readOnly || busy} /></label>
-      <label>基準週<select aria-label={`${unit.id}基準週`} value={draft.weekCycle.anchorPattern}
+      <label>基準週<select aria-label={`${fieldLabel}基準週`} value={draft.weekCycle.anchorPattern}
         onChange={(event) => setDraft({ ...draft, weekCycle: { ...draft.weekCycle,
           anchorPattern: event.target.value as 'A' | 'B' } })} disabled={duplicate || readOnly || busy}>
         <option value="A">A 週</option><option value="B">B 週</option></select></label></div>
     <div className="unit-actions"><button type="submit" className="primary-button"
       disabled={duplicate || readOnly || busy}>儲存學制設定</button>
       <button type="button" className="danger-outline" disabled={readOnly || busy || !onDelete}
-        onClick={() => { if (onDelete && window.confirm(`確定刪除「${unit.name}」？`)) void run(onDelete, true) }}>刪除學制</button></div>
+        onClick={() => { if (onDelete && window.confirm(`確定刪除「${hideTeachingUnitNames ? label : unit.name}」？`)) void run(onDelete, true) }}>刪除學制</button></div>
   </form>
 }
 
@@ -141,7 +146,8 @@ function nextPeriod(periods: SchoolPeriod[], level: SchoolLevel): SchoolPeriod {
     label: `第 ${periods.length + 1} 節`, startTime: format(startValue), endTime: format(startValue + duration) }
 }
 
-export function AcademicPeriodEditor({ unit, label, readOnly = false, onUpdate, onError }: {
+export function AcademicPeriodEditor({ unit, label, readOnly = false, onUpdate, onError, hideTeachingUnitNames = false }: {
+  hideTeachingUnitNames?: boolean
   unit: TeachingUnit
   label: string
   readOnly?: boolean
@@ -172,6 +178,7 @@ export function AcademicPeriodEditor({ unit, label, readOnly = false, onUpdate, 
     setAutomaticEndPeriodIds((current) => new Set(current).add(period.id))
   }
   const invalidRanges = draft.periods.filter((period) => period.endTime <= period.startTime)
+  const accessibleLabel = hideTeachingUnitNames ? label : unit.name
   return <form className="unit-editor" onSubmit={async (event) => {
     event.preventDefault()
     if (readOnly || busy || invalidRanges.length) return
@@ -180,17 +187,17 @@ export function AcademicPeriodEditor({ unit, label, readOnly = false, onUpdate, 
     catch (cause) { onError(cause instanceof Error ? cause.message : '設定無法儲存。') }
     finally { setBusy(false) }
   }}>
-    <header className="period-editor-heading"><strong>課堂時間表</strong><p>{label}・TeachingUnit ID {unit.id}</p></header>
+    <header className="period-editor-heading"><strong>課堂時間表</strong><p>{label}</p></header>
     {draft.periods.some((period) => !isFiveMinuteTime(period.startTime) || !isFiveMinuteTime(period.endTime))
       && <p className="form-warning" role="alert">既有節次含非 5 分鐘刻度的時間。資料尚未變更，請逐項修正後再儲存。</p>}
     {invalidRanges.length > 0 && <p className="form-warning" role="alert">結束時間必須晚於開始時間，請修正後再儲存。</p>}
     <div className="unit-periods">{[...draft.periods].sort((a, b) => a.order - b.order).map((period) =>
-      <div className="period-editor" key={period.id}><small>ID {period.id}</small>
-        <input aria-label={`${unit.name}節次名稱`} value={period.label} disabled={readOnly || busy}
+      <div className="period-editor" key={period.id}><small>節次 {period.order}</small>
+        <input aria-label={`${accessibleLabel}節次名稱`} value={period.label} disabled={readOnly || busy}
           onChange={(event) => updatePeriod(period.id, 'label', event.target.value)} />
-        <TimeSelect label={`${unit.name}開始時間`} value={period.startTime} disabled={readOnly || busy}
+        <TimeSelect label={`${accessibleLabel}開始時間`} value={period.startTime} disabled={readOnly || busy}
           onChange={(value) => updateStartTime(period, value)} />
-        <TimeSelect label={`${unit.name}結束時間`} value={period.endTime} disabled={readOnly || busy}
+        <TimeSelect label={`${accessibleLabel}結束時間`} value={period.endTime} disabled={readOnly || busy}
           onChange={(value) => updateEndTime(period.id, value)} />
         <button type="button" disabled={readOnly || busy} onClick={() => setDraft((current) => ({ ...current,
           periods: current.periods.filter((item) => item.id !== period.id)

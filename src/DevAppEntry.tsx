@@ -13,6 +13,8 @@ import { hasActiveFormalV9Structure, inspectFormalRuntime, isV9RuntimeStorageKey
 
 const LocalPreview = import.meta.env.DEV
   ? lazy(() => import('./V9LocalPreview').then((module) => ({ default: module.V9LocalPreview }))) : null
+const TeachingPreview = import.meta.env.DEV
+  ? lazy(() => import('./V11TeachingPreview').then((module) => ({ default: module.V11TeachingPreview }))) : null
 
 const isLocalV9PreviewHost = (development: boolean, hostname: string) =>
   development && (hostname === 'localhost' || hostname === '127.0.0.1')
@@ -231,6 +233,11 @@ export function FormalAppEntry() {
 
 /** The production entry never offers or renders the development-only runtime. */
 export function DevAppEntry() {
+  if (TeachingPreview && isLocalV9PreviewHost(import.meta.env.DEV, window.location.hostname)
+    && new URLSearchParams(window.location.search).getAll('runtime').length === 1
+    && new URLSearchParams(window.location.search).get('runtime') === 'v11-preview') {
+    return <Suspense fallback={null}><TeachingPreview /></Suspense>
+  }
   const runtime = selectDevRuntimeEntry(import.meta.env.DEV, window.location.hostname, window.location.search)
   if (runtime === 'formal' || !LocalPreview) {
     return <FormalAppEntry />

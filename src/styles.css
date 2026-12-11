@@ -57,6 +57,91 @@
 * { box-sizing: border-box; }
 html { background: var(--color-background); }
 body { margin: 0; min-width: 320px; min-height: 100vh; font-family: var(--font-latin), var(--font-zh); font-size: 14px; line-height: 1.6; }
+
+/* Teaching surfaces share existing tokens; all layout rules are confined to this module. */
+.teaching-workspace { min-width: 0; padding: var(--space-3); }
+.teaching-workspace-columns { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: var(--space-3); }
+.teaching-class-list { border-right: var(--border); padding-right: var(--space-2); }
+.teaching-class-list section, .teaching-class-menu section { display: grid; gap: 8px; margin-bottom: 24px; }
+.teaching-class-list h3, .teaching-class-menu h3 { margin: 0; color: var(--color-text-secondary); font-size: 13px; }
+.teaching-workspace button, .teaching-modal button { cursor: pointer; }
+.teaching-workspace button:disabled, .teaching-modal button:disabled { cursor: default; }
+.teaching-class-list button, .teaching-class-menu button { display: grid; text-align: left; padding: 12px; background: transparent; border: var(--border); border-radius: var(--radius-sm); }
+.teaching-class-list button[aria-pressed=true], .teaching-class-menu button[aria-checked=true] { background: var(--color-primary-soft); }
+.teaching-class-list small, .teaching-class-menu small { overflow-wrap: anywhere; color: var(--color-text-secondary); }
+.teaching-detail { min-width: 0; }
+.teaching-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.teaching-actions button, .teaching-detail > button, .teaching-unit-row select { min-height: 38px; }
+.teaching-chapter { border-top: var(--border); padding: 16px 0; }
+.teaching-chapter > summary { cursor: pointer; font-weight: 600; }
+.teaching-unit-row { display: flex; justify-content: space-between; gap: 16px; align-items: center; padding: 12px 0; border-top: 1px solid var(--color-border-soft); }
+.teaching-unit-row p { margin: 4px 0; color: var(--color-text-secondary); }
+.teaching-workspace label, .teaching-modal label { display: grid; gap: 6px; min-width: 0; }
+.teaching-workspace .checkbox-row, .teaching-modal .checkbox-row { display: flex; gap: 8px; align-items: center; }
+.teaching-workspace input, .teaching-workspace select, .teaching-modal input, .teaching-modal select, .teaching-modal textarea { min-width: 0; max-width: 100%; padding: 8px 10px; border: var(--border); border-radius: var(--radius-sm); background: var(--color-surface-strong); color: inherit; font: inherit; }
+.teaching-workspace input[type=checkbox], .teaching-modal input[type=checkbox] { width: auto; }
+.teaching-modal textarea { resize: vertical; min-height: 88px; width: 100%; }
+.teaching-modal fieldset { min-width: 0; border: var(--border); border-radius: var(--radius-sm); padding: 12px; }
+.teaching-session-card { padding: 16px; margin: 12px 0; border: var(--border); border-radius: var(--radius-sm); background: var(--color-surface); overflow-wrap: anywhere; }
+.teaching-session-card > summary { cursor: pointer; overflow-wrap: anywhere; }
+.teaching-record-summary { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.teaching-multiline { white-space: pre-wrap; }
+.teaching-timeline-filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.teaching-timeline-day h3 { margin-top: 24px; font-size: 14px; color: var(--color-text-secondary); }
+.teaching-comparison-scroll { overflow-x: auto; max-width: 100%; margin-top: 16px; }
+.teaching-comparison-scroll table { border-collapse: separate; border-spacing: 0; width: 100%; }
+.teaching-comparison-scroll th, .teaching-comparison-scroll td { padding: 12px; min-width: 150px; border-bottom: var(--border); text-align: left; background: var(--color-surface); }
+.teaching-comparison-scroll th:first-child { position: sticky; left: 0; z-index: 1; }
+.teaching-comparison-scroll button { background: transparent; border: 0; text-align: left; }
+.teaching-comparison-scroll small { display: block; white-space: nowrap; }
+.teaching-mobile-picker, .teaching-mobile-back { display: none; }
+.teaching-modal > .modal-backdrop > .modal { width: min(900px, 96vw); max-height: 92dvh; display: flex; flex-direction: column; }
+.teaching-record-form { min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.teaching-form-scroll { overflow-y: auto; min-height: 0; padding: 16px 0; }
+.teaching-sticky-actions { flex-shrink: 0; background: var(--color-surface); border-top: var(--border); padding: 16px 0 max(16px, env(safe-area-inset-bottom)); }
+.teaching-outline-layout { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 24px; min-height: 0; overflow: auto; }
+.teaching-outline-list { display: flex; flex-direction: column; gap: 8px; border-right: var(--border); padding-right: 16px; }
+.teaching-outline-list button { overflow-wrap: anywhere; text-align: left; }
+.teaching-outline-fields, .teaching-node-fields, .teaching-unit-editor { display: grid; gap: 12px; }
+.teaching-unit-editor { border-top: var(--border); padding-top: 16px; }
+.teaching-sort { display: inline-flex; gap: 4px; }
+.teaching-outline-editor { min-width: 0; }
+.teaching-chapter-list > div { display: flex; gap: 8px; justify-content: space-between; margin: 8px 0; }
+.teaching-chapter-list > div > button { overflow-wrap: anywhere; }
+.teaching-draft-text { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 180px; overflow-y: auto; }
+.teaching-allocation-preview { max-height: 40dvh; overflow-y: auto; }
+.teaching-record-shortcut { flex-shrink: 0; align-self: center; }
+.teaching-day-course { display: flex; align-items: stretch; gap: 8px; }
+.teaching-day-course > .multi-lesson-card { flex: 1; min-width: 0; }
+.multi-week-grid.teaching-single-day { grid-template-columns: minmax(0, 1fr); min-width: 0; }
+.teaching-day-controls { display: flex; flex-wrap: wrap; gap: 8px; }
+.teaching-day-controls { padding: 12px 24px; border-bottom: var(--border); }
+.teaching-day-controls button { padding: 6px 12px; min-height: 38px; border: var(--border); border-radius: var(--radius-sm); background: var(--color-surface); cursor: pointer; }
+.teaching-day-controls button[aria-pressed=true] { background: var(--color-primary-soft); }
+@media (max-width: 767px) {
+  .teaching-workspace { padding: 16px; }
+  .teaching-workspace-columns { display: block; }
+  .teaching-class-list { display: none; }
+  .teaching-mobile-picker { display: block; position: relative; margin-bottom: 16px; }
+  .teaching-mobile-picker > button { min-height: 44px; width: 100%; text-align: left; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .teaching-workspace .panel-heading { flex-direction: column; align-items: stretch; gap: 12px; }
+  .teaching-class-menu { position: absolute; inset: 100% 0 auto; z-index: 15; background: var(--color-surface); border: var(--border); padding: 16px; border-radius: var(--radius-md); box-shadow: 0 8px 24px #33332f18; max-height: 55dvh; overflow-y: auto; }
+  .teaching-unit-row { flex-direction: column; align-items: stretch; }
+  .teaching-timeline-filters { grid-template-columns: minmax(0, 1fr); }
+  .teaching-modal > .modal-backdrop { padding: 0; }
+  .teaching-modal > .modal-backdrop > .modal { width: 100%; max-width: 100%; height: 100dvh; max-height: 100dvh; border-radius: 0; padding: 16px; }
+  .teaching-form-scroll { grid-template-columns: minmax(0, 1fr); }
+  .teaching-outline-layout { display: block; }
+  .teaching-mobile-back { display: block; min-height: 44px; }
+  .teaching-outline-layout.layer-outlines .teaching-outline-editor { display: none; }
+  .teaching-outline-actions.layer-outlines { display: none; }
+  .teaching-outline-layout:not(.layer-outlines) .teaching-outline-list { display: none; }
+  .teaching-outline-layout.layer-chapters .teaching-node-fields { display: none; }
+  .teaching-outline-layout.layer-units .teaching-chapter-list { display: none; }
+  .teaching-sticky-actions { position: sticky; bottom: 0; z-index: 1; flex-wrap: wrap; }
+  .teaching-detail > .view-switch { display: flex; flex-wrap: wrap; }
+  .teaching-detail > .view-switch > button { flex: 1 1 calc(50% - 8px); padding: 8px; white-space: nowrap; }
+}
 button, input, select { font: inherit; }
 button { color: inherit; }
 button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }

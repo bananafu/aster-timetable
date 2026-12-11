@@ -3,17 +3,18 @@ import type { FormalTeachingUnitV9Input } from '../formalAcademicSettingsV9'
 import type { useFormalAcademicSettingsV9Adapter } from '../hooks/useFormalAcademicSettingsV9Adapter'
 import type { School, SchoolLevel, TeachingUnit } from '../types'
 import { AcademicPeriodEditor, AcademicSchoolEditor } from './AcademicSettingsEditors'
+import { Modal } from './Modal'
 
 const levelLabel: Record<SchoolLevel, string> = {
   'junior-high': '國中部', 'senior-high': '高中部', other: '其他',
 }
-const unitLabel = (unit: TeachingUnit, units: TeachingUnit[]) => {
+const unitLabel = (unit: TeachingUnit, units: TeachingUnit[], hideNames: boolean) => {
   const peers = units.filter((item) => item.schoolId === unit.schoolId
     && item.schoolLevel === unit.schoolLevel)
-  if (peers.length === 1) return unit.schoolLevel === 'other' ? unit.name : levelLabel[unit.schoolLevel]
+  const label = unit.schoolLevel === 'other' ? unit.name : levelLabel[unit.schoolLevel]
+  if (peers.length === 1) return label
   const index = peers.findIndex((item) => item.id === unit.id) + 1
-  const base = unit.schoolLevel === 'other' ? unit.name : levelLabel[unit.schoolLevel]
-  return `${base}（重複設定 ${index}：${unit.name}）`
+  return hideNames ? `${label}（重複設定 ${index}）` : `${label}（重複設定 ${index}：${unit.name}）`
 }
 
 type Port = ReturnType<typeof useFormalAcademicSettingsV9Adapter>
@@ -25,6 +26,7 @@ const blankUnit = (schoolId = ''): UnitDraft => ({
 /** Reuses the established AcademicSettings school/level forms with a V9-only action port. */
 export function FormalAcademicSettingsV9({ port, page }: { port: Port; page: 'schools' | 'periods' }) {
   const { schools, teachingUnits: units } = port
+  const hideUnitNames = Boolean(port.actions.deleteTeachingUnit)
   const [schoolDraft, setSchoolDraft] = useState({ name: '', color: '#718B6C',
     schoolLevel: 'senior-high' as SchoolLevel, unitName: '', startDate: '', endDate: '' })
   const [unitDraft, setUnitDraft] = useState<UnitDraft>(() => blankUnit(schools[0]?.id))
@@ -41,9 +43,12 @@ export function FormalAcademicSettingsV9({ port, page }: { port: Port; page: 'sc
     }
     return selectedSchoolHasDuplicates ? '' : selectedSchoolUnits[0]?.id ?? ''
   })
+  const followedPortUnit = useRef(port.selection.teachingUnitId)
   const selectedUnit = selectedSchoolUnits.find((item) => item.id === selectedUnitId)
   const [localError, setLocalError] = useState('')
   const [localSuccess, setLocalSuccess] = useState('')
+  const [deletion, setDeletion] = useState<{ school: School; impact: NonNullable<Port['view']>['schoolDeletionImpacts'][string]; execute: () => Promise<unknown> } | null>(null)
+  const [deleting, setDeleting] = useState(false)
   const creatingRef = useRef(false)
   const readOnly = !port.writable || port.pending
 
@@ -59,7 +64,9 @@ export function FormalAcademicSettingsV9({ port, page }: { port: Port; page: 'sc
   }, [schools, selectedSchoolId])
   useEffect(() => {
     const portUnit = port.selection.teachingUnitId
-    if (portUnit && units.some((item) => item.id === portUnit)) {
+    const portChanged = followedPortUnit.current !== portUnit
+    followedPortUnit.current = portUnit
+    if (portChanged && portUnit && units.some((item) => item.id === portUnit)) {
       const schoolId = units.find((item) => item.id === portUnit)!.schoolId
       setSelectedSchoolId(schoolId)
       setSelectedUnitId(portUnit)
@@ -142,12 +149,12 @@ export function FormalAcademicSettingsV9({ port, page }: { port: Port; page: 'sc
   }
 
   const selectors = <div className="academic-context-selectors"><label>學校<select aria-label="學校"
-    value={selectedSchoolId} onChange={(event) => setSelectedSchoolId(event.target.value)}>
+    value={selectedSchoolId} onChange={(event) => { setSelectedSchoolId(event.target.value); setSelectedUnitId('') }}>
     {schools.map((school) => <option key={school.id} value={school.id}>{school.name}</option>)}</select></label>
     <label>學制<select aria-label="目前學制" value={selectedUnitId}
       onChange={(event) => setSelectedUnitId(event.target.value)}>
       {selectedSchoolHasDuplicates && <option value="">請選擇要管理的學制設定</option>}
-      {selectedSchoolUnits.map((item) => <option key={item.id} value={item.id}>{unitLabel(item, units)}</option>)}
+      {selectedSchoolUnits.map((item) => <option key={item.id} value={item.id}>{unitLabel(item, units, hideUnitNames)}</option>)}
     </select></label></div>
 
   return <section className="academic-settings">
@@ -155,9 +162,16 @@ export function FormalAcademicSettingsV9({ port, page }: { port: Port; page: 'sc
     {page === 'schools' && <>
       <header><strong>學校與學制</strong><p>學校識別色由同校各學制共用；學期日期與輪週規則由學制獨立管理。</p></header>
       <div className="school-card-list">{schools.map((school) => <AcademicSchoolEditor key={school.id}
+        hideTeachingUnitNames={Boolean(port.actions.deleteTeachingUnit)}
         school={school} units={units.filter((unit) => unit.schoolId === school.id)} readOnly={readOnly}
         unitCreation={unitCreationFor(school)} onError={reportError}
         onUpdate={(draft) => port.actions.updateSchool(school.id, draft)}
+        onDelete={port.actions.deleteSchool ? () => port.actions.deleteSchool!(school.id) : undefined}
+        onRequestDelete={port.actions.deleteSchool ? () => {
+          reportError('')
+          setDeletion({ school, impact: port.view!.schoolDeletionImpacts[school.id], execute: () => port.actions.deleteSchool!(school.id) })
+        } : undefined}
+        onDeleteUnit={port.actions.deleteTeachingUnit ? (unit) => port.actions.deleteTeachingUnit!(unit.id) : undefined}
         onUpdateUnit={(unit, draft) => port.actions.updateTeachingUnit(unit.id,
           { ...draft, schoolId: unit.schoolId })} />)}</div>
       <section className="settings-create-section"><div className="settings-create-heading"><div>
@@ -195,13 +209,26 @@ export function FormalAcademicSettingsV9({ port, page }: { port: Port; page: 'sc
           disabled={readOnly}>建立學校與學制</button></div>
       </form>}</section>
     </>}
-    {page === 'periods' && (selectedUnit ? <AcademicPeriodEditor unit={selectedUnit}
-      label={unitLabel(selectedUnit, units)} readOnly={readOnly} onError={reportError}
+    {page === 'periods' && (selectedUnit ? <AcademicPeriodEditor key={selectedUnit.id} unit={selectedUnit}
+      hideTeachingUnitNames={Boolean(port.actions.deleteTeachingUnit)}
+      label={unitLabel(selectedUnit, units, hideUnitNames)} readOnly={readOnly} onError={reportError}
       onUpdate={(draft) => port.actions.updateTeachingUnit(selectedUnit.id,
         { ...draft, schoolId: selectedUnit.schoolId })} />
       : <p className="settings-empty">請先為所選學校建立學制，才能設定課堂時間表。</p>)}
     {(localError || port.error) && <p className="form-error" role="alert">{localError || port.error}</p>}
     {(localSuccess || port.success) && <p className="settings-create-result" role="status">
       {localSuccess || port.success}</p>}
+    {deletion && <Modal trapFocus title="確認刪除學校" onClose={() => { if (!deleting) setDeletion(null) }}>
+      <p>刪除「{deletion.school.name}」及下列所屬設定。確認後先建立並讀回保護備份，再一次完成刪除。</p>
+      <ul>{deletion.impact.units.map((u) => <li key={u.id}>{unitLabel(u, deletion.impact.units, hideUnitNames)}：
+        {u.periods.map((p) => `${p.label} ${p.startTime}–${p.endTime}`).join('、')}</li>)}</ul>
+      {!deletion.impact.units.length && <p>此校沒有學制設定。</p>}
+      <p>引用檢查：{deletion.impact.references.map((r) => `${r.label} ${r.count} 筆`).join('、')}；資料修復歷史 {deletion.impact.warnings} 筆。</p>
+      {(deletion.impact.references.some((r) => r.count) || deletion.impact.warnings > 0) && <p role="alert">存在引用資料，無法安全刪除。課程與教學歷史會保留。</p>}
+      {localError && <p role="alert">{localError}</p>}
+      <div className="form-actions"><button disabled={deleting} onClick={() => setDeletion(null)}>取消</button>
+        <button className="danger-button" disabled={deleting || readOnly || deletion.impact.references.some((r) => r.count > 0) || deletion.impact.warnings > 0}
+          onClick={async () => { if (deleting) return; setDeleting(true); try { await deletion.execute(); setDeletion(null) } catch (e) { reportError(e instanceof Error ? e.message : '無法刪除學校。') } finally { setDeleting(false) } }}>確認刪除學校</button></div>
+    </Modal>}
   </section>
 }

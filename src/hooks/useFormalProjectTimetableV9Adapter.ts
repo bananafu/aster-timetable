@@ -61,12 +61,11 @@ type HostView = Pick<V9Host, 'data' | 'status' | 'writable' | 'pending' | 'recei
 
 export function useFormalProjectTimetableV9AdapterFromPort(host: HostView,
   sourcePort: FormalV9HostPort, jsonHost?: V9Host,
-  externalJsonTransfer?: FormalJsonTransfer) {
+  externalJsonTransfer?: FormalJsonTransfer, externalJsonVersion: 9 | 10 | 11 = 10,
+  initialSelection: FormalProjectTimetableV9Selection = { projectId: null, timetableId: null }) {
   const hostRef = useRef(jsonHost)
   hostRef.current = jsonHost
-  const [selection, setSelection] = useState<FormalProjectTimetableV9Selection>({
-    projectId: null, timetableId: null,
-  })
+  const [selection, setSelection] = useState<FormalProjectTimetableV9Selection>(initialSelection)
   const preserveImportedNullSelectionRef = useRef(false)
   const selectionRef = useRef(selection)
   selectionRef.current = selection
@@ -130,7 +129,7 @@ export function useFormalProjectTimetableV9AdapterFromPort(host: HostView,
   }) : null, [jsonTransferController])
   return { host, port: sourcePort, controller, actions, selection,
     jsonTransfer: externalJsonTransfer ?? legacyJsonTransfer,
-    jsonVersion: externalJsonTransfer ? 10 as const : 9 as const }
+    jsonVersion: externalJsonTransfer ? externalJsonVersion : 9 as const }
 }
 
 export function useFormalProjectTimetableV9Adapter() {

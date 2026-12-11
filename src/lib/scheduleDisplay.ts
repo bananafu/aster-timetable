@@ -112,3 +112,6 @@ export function scheduleReadStatusMessage(status: V9ReadStatus): string | null {
   if (status === 'invalid-document') return '課表資料無法通過驗證'
   return null
 }
+export interface ScheduleViewPreference {
+  dayMode: boolean; selectedDay: number; showWeekend: boolean; scope: 'all' | 'school'
+}

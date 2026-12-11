@@ -1,7 +1,7 @@
 import type { SchoolV8Draft, TeachingUnitV8Draft } from './data/academicSettingsV8'
 import { createDefaultPeriods } from './data/academicSettingsV4'
 import { createSchoolV9, createTeachingUnitV9, updateSchoolV9,
-  updateTeachingUnitV9 } from './data/managementV9'
+  updateTeachingUnitV9, deleteAcademicResourceV9, getAcademicResourceImpactV9, type AcademicResourceDeleteAuthorizationV9 } from './data/managementV9'
 import { isCompatibleAppDataV9 } from './data/validators/v9'
 import type { FormalV9HostPort } from './formalRuntime'
 import { verifyFormalReceiptV9 } from './formalReceiptV9'
@@ -44,6 +44,7 @@ export interface FormalAcademicSettingsV9ReadModel {
   teachingUnits: AppDataV9['teachingUnits']
   writable: boolean
   writeReason: string | null
+  schoolDeletionImpacts: Record<string, ReturnType<typeof getAcademicResourceImpactV9>>
 }
 
 export interface FormalAcademicSettingsV9Result {
@@ -97,6 +98,8 @@ export function presentFormalAcademicSettingsV9(document: AppDataV9,
       .map(cloneUnit) : [],
     writable: !writeReason,
     writeReason,
+    schoolDeletionImpacts: Object.fromEntries(document.schools.filter((s) => s.projectId === project?.id)
+      .map((s) => [s.id, getAcademicResourceImpactV9(document, 'school', s.id)])),
   }
 }
 
@@ -143,7 +146,7 @@ export function createFormalAcademicSettingsV9Controller(host: FormalV9HostPort,
     }
   }
   const commit = async (produce: (current: AppDataV9) => AppDataV9,
-    metadata: () => Partial<ResultMetadata> = () => ({})): Promise<FormalAcademicSettingsV9Result> => {
+    metadata: () => Partial<ResultMetadata> = () => ({}), deletion?: AcademicResourceDeleteAuthorizationV9): Promise<FormalAcademicSettingsV9Result> => {
     assertSelection()
     if (submitting || host.pending) fail('duplicate-submit', 'A V9 write is already in progress.')
     if (host.status !== 'active' || !host.writable) fail('not-writable', 'V9 Host is read-only.')
@@ -153,17 +156,22 @@ export function createFormalAcademicSettingsV9Controller(host: FormalV9HostPort,
     let nextDocument: AppDataV9 | null = null
     submitting = true
     try {
-      const receipt = await host.update((current) => {
+      const prepare = (current: AppDataV9) => {
         assertSelection()
         if (JSON.stringify(current) !== initialRaw) fail('stale-document', 'V9 document changed before submission.')
         const next = produce(current)
         if (!isCompatibleAppDataV9(next)) fail('invalid-result', 'V9 operation produced an invalid document.')
         nextDocument = next
         return next
-      })
+      }
+      const receipt = deletion ? await (() => {
+        if (!host.deleteAcademicResourceInternal) fail('not-writable', 'Native academic deletion is unavailable.')
+        prepare(initial)
+        return host.deleteAcademicResourceInternal!(deletion)
+      })() : await host.update(prepare)
       const confirmed = nextDocument as AppDataV9 | null
       if (!confirmed || !(await verifyFormalReceiptV9(receipt, confirmed, initial,
-        initialRevision, undefined, host.verifyProjectedReceipt))) {
+        initialRevision, deletion ? deletion.kind === 'school' ? 'delete-school' : 'delete-teaching-unit' : undefined, host.verifyProjectedReceipt))) {
         fail('receipt-mismatch', 'V9 Host receipt does not confirm the submitted document.')
       }
       const document = confirmed as AppDataV9
@@ -178,7 +186,26 @@ export function createFormalAcademicSettingsV9Controller(host: FormalV9HostPort,
     }
   }
 
+  const remove = (kind: AcademicResourceDeleteAuthorizationV9['kind'], id: string, confirmed: boolean) => {
+    if (confirmed !== true) fail('scope-mismatch', 'Deletion requires explicit confirmation.')
+    const entity = (kind === 'school' ? initial.schools : initial.teachingUnits).find((item) => item.id === id
+      && item.projectId === capturedSelection.projectId)
+    if (!entity) fail('scope-mismatch', 'Deletion target is outside selected Project.')
+    const authorization: AcademicResourceDeleteAuthorizationV9 = { kind, id, projectId: capturedSelection.projectId!,
+      confirmed: true, originalRaw: JSON.stringify(entity), originalRevision: initialRevision }
+    return commit((current) => deleteAcademicResourceV9(current, authorization), () => {
+      const remaining = initial.teachingUnits.filter((item) => item.projectId === capturedSelection.projectId
+        && (kind === 'school' ? item.schoolId !== id : item.id !== id))
+      return { selection: { ...capturedSelection, teachingUnitId: remaining.some((item) => item.id === capturedSelection.teachingUnitId)
+        ? capturedSelection.teachingUnitId : remaining[0]?.id ?? null } }
+    }, authorization)
+  }
+
   const actions = {
+    ...(host.deleteAcademicResourceInternal ? {
+      deleteSchool: (id: string, confirmed: boolean) => remove('school', id, confirmed),
+      deleteTeachingUnit: (id: string, confirmed: boolean) => remove('teaching-unit', id, confirmed),
+    } : {}),
     createSchool: (draft: SchoolV8Draft) => {
       requireProject(initial, capturedSelection.projectId)
       let schoolId = ''

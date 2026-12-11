@@ -334,8 +334,11 @@ export function createFormalSubjectManagementV9Controller(host: FormalV9HostPort
       return commit((current) => {
         requireScope(current, capturedSelection, false, true)
         subjectId = createId()
-        return createTeacherSubjectV9(current, capturedSelection.projectId!,
+        const created = createTeacherSubjectV9(current, capturedSelection.projectId!,
           capturedSelection.timetableId!, draft, subjectId)
+        return host.configureCreatedSubjects && capturedSelection.teachingUnitId
+          ? configureTeacherSubjectV9(created, capturedSelection.projectId!, capturedSelection.timetableId!,
+            capturedSelection.teachingUnitId, subjectId, createId()) : created
       }, () => ({ subjectId }))
     },
     createAndConfigureFromCatalog: async (catalogKey) => {

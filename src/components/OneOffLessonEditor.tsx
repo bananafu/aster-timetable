@@ -186,7 +186,7 @@ export function OneOffLessonEditor({ data, projectId, timetableId, oneOffLessonI
         <option value="">請選擇學校</option>{schools.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
       </select></label>
       <label>學制<select value={teachingUnitId} disabled={locked || !schoolId} onChange={(event) => change(() => { setTeachingUnitId(event.target.value); setClassId(''); setSubjectId(''); setPeriodId('') })}>
-        <option value="">請選擇學制</option>{units.map((item) => <option key={item.id} value={item.id}>{item.schoolLevel === 'other' ? item.name : item.schoolLevel === 'junior-high' ? '國中部' : '高中部'}・{item.name}</option>)}
+        <option value="">請選擇學制</option>{units.map((item) => <option key={item.id} value={item.id}>{item.schoolLevel === 'other' ? '其他' : item.schoolLevel === 'junior-high' ? '國中部' : '高中部'}</option>)}
       </select></label>
       <div className="lesson-resource-picker"><label>班級<select value={classId} disabled={locked || !unit} onChange={(event) => change(() => setClassId(event.target.value))}>
         <option value="">請選擇班級</option>{classes.map((item) => <option key={item.id} value={item.id}>{classDisplayName(item)}</option>)}

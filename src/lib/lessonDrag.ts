@@ -1,5 +1,6 @@
 import { getMoveTargetConflicts, type ResolvedScheduleOccurrence } from './scheduleV4'
-import type { AppDataV4 } from '../types'
+import type { AppDataV4, TeachingUnit } from '../types'
+import { isActualTeachingOccurrence, type ScheduleDisplayDay, type ScheduleDisplayOccurrence } from './scheduleDisplay'
 import { selectedTimetableId } from '../data/timetableCompatibility'
 
 export interface LessonDragIntent {
@@ -15,6 +16,31 @@ export interface LessonDragIntent {
 }
 
 export type LessonDropResult = { valid: true; intent: LessonDragIntent } | { valid: false; reason: string }
+
+export type ScheduleDragUnit = Pick<TeachingUnit, 'id' | 'projectId' | 'startDate' | 'endDate' | 'periods'>
+export const canDragScheduleLesson = (lesson: ScheduleDisplayOccurrence) => lesson.kind === 'recurring'
+  && lesson.status === 'regular' && !lesson.overrideId && !lesson.movementRole
+
+/** Read-only intent from the source unit's real periods; the native Host revalidates before writing. */
+export function createResolvedLessonDragIntent(source: ScheduleDisplayOccurrence, unit: ScheduleDragUnit | undefined,
+  days: readonly ScheduleDisplayDay[], projectId: string | undefined, timetableId: string | undefined,
+  targetDate: string, periodId: number): LessonDropResult {
+  if (!canDragScheduleLesson(source) || !projectId || !timetableId || !unit || unit.id !== source.teachingUnitId
+    || unit.projectId !== projectId) return { valid: false, reason: '目前課程或課表範圍不可拖曳。' }
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(targetDate) || targetDate < unit.startDate || targetDate > unit.endDate) {
+    return { valid: false, reason: '目標日期不在原學制的學期範圍內。' }
+  }
+  const period = unit.periods.find((p) => p.id === periodId)
+  if (!period) return { valid: false, reason: '原學制沒有相符的實際節次時間。' }
+  if (targetDate === source.date && period.id === source.periodId) return { valid: false, reason: '目標位置與原位置相同。' }
+  const conflicts = days.flatMap((day) => day.lessons).filter((lesson) => lesson.date === targetDate
+    && lesson.key !== source.key && isActualTeachingOccurrence(lesson)
+    && lesson.startTime < period.endTime && lesson.endTime > period.startTime)
+  return { valid: true, intent: { lessonId: source.id, projectId, timetableId,
+    sourceDate: source.sourceDate ?? source.date, targetDate, targetPeriodId: period.id,
+    targetStartTime: period.startTime, targetEndTime: period.endTime,
+    conflictLessonIds: [...new Set(conflicts.map((lesson) => lesson.id))] } }
+}
 
 export function createLessonDragIntent(
   data: AppDataV4,

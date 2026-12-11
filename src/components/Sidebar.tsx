@@ -1,4 +1,4 @@
-import { AlertCircle, CalendarDays, Check, GraduationCap, LayoutDashboard, LibraryBig, Settings, Shapes, Users, X } from 'lucide-react'
+import { AlertCircle, CalendarDays, Check, GraduationCap, LayoutDashboard, LibraryBig, ListChecks, Settings, Shapes, Users, X } from 'lucide-react'
 import type { Ref } from 'react'
 import type { StorageStatus } from '../hooks/useLocalStorage'
 import type { TimetableProject } from '../types'
@@ -27,6 +27,7 @@ interface SidebarProps {
   workspaceUnavailableReason?: string
   workspaceUnavailableReasons?: Readonly<Record<string, string | undefined>>
   storageLabel?: string
+  teachingEnabled?: boolean
 }
 
 const navItems = [
@@ -35,7 +36,8 @@ const navItems = [
   { id: 'events', label: '會議與活動', icon: Users },
 ]
 
-export function Sidebar({ activePage, onNavigate, open, onOpen, onClose, storageStatus, projects, activeProjectId, onProjectChange, canManageResources = Boolean(activeProjectId) && storageStatus === 'saved', resourceMode = null, subjectCount, classCount, collapsed, onCollapsedChange, subjectManagerButtonRef, classManagerButtonRef, projectSelectionDisabled = false, workspaceUnavailableReason, workspaceUnavailableReasons, storageLabel }: SidebarProps) {
+export function Sidebar({ activePage, onNavigate, open, onOpen, onClose, storageStatus, projects, activeProjectId, onProjectChange, canManageResources = Boolean(activeProjectId) && storageStatus === 'saved', resourceMode = null, subjectCount, classCount, collapsed, onCollapsedChange, subjectManagerButtonRef, classManagerButtonRef, projectSelectionDisabled = false, workspaceUnavailableReason, workspaceUnavailableReasons, storageLabel, teachingEnabled = false }: SidebarProps) {
+  const items = teachingEnabled ? [...navItems, { id: 'teaching', label: '教學進度', icon: ListChecks }] : navItems
   const statusLabel = storageLabel ?? (storageStatus === 'saved' ? '已儲存至此裝置'
     : storageStatus === 'conflict' ? '偵測到多分頁衝突'
       : storageStatus === 'read-error' ? '資料讀取失敗，已暫停寫入'
@@ -57,7 +59,7 @@ export function Sidebar({ activePage, onNavigate, open, onOpen, onClose, storage
         </div>
         <nav className="side-nav" aria-label="主要導覽">
           <p className="nav-label">工作空間</p>
-          {navItems.map(({ id, label, icon: Icon }) => {
+          {items.map(({ id, label, icon: Icon }) => {
             const unavailableReason = workspaceUnavailableReasons?.[id] ?? workspaceUnavailableReason
             return <button key={id} disabled={Boolean(unavailableReason)} className={activePage === id && !resourceMode ? 'active' : ''} aria-current={activePage === id && !resourceMode ? 'page' : undefined} aria-label={label} title={unavailableReason ?? (collapsed ? label : undefined)} onClick={() => { onNavigate(id); onClose() }}>
               <Icon size={19} strokeWidth={1.8} /><span className="sidebar-item-label">{label}</span>

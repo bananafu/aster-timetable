@@ -223,6 +223,18 @@ describe('LessonEditor integrated experience', () => {
     expect([...level.options].map((option) => option.text)).toContain('雙語實驗課程')
   })
 
+  it('V11 explicitly hides internal teaching unit names without changing legacy data', () => {
+    const data = migrateV4ToV5(setup())
+    data.teachingUnits[0].schoolLevel = 'other'
+    data.teachingUnits[0].name = 'internal unit name'
+    const original = JSON.stringify(data)
+    render(<LessonEditor data={data} hideTeachingUnitNames setData={vi.fn()} onClose={vi.fn()} onSaved={vi.fn()} />)
+    const level = screen.getByLabelText('課程學制') as HTMLSelectElement
+    expect([...level.options].map((option) => option.text)).toContain('其他')
+    expect(level.textContent).not.toContain('internal unit name')
+    expect(JSON.stringify(data)).toBe(original)
+  })
+
   it('學制切換後清除不適用科目，空狀態可開啟目前學制科目管理', () => {
     const base = migrateV4ToV5(setup())
     base.teachingUnits[0].schoolLevel = 'senior-high'

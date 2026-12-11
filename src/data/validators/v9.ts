@@ -2,6 +2,7 @@ import { SCHOOL_LEVELS, type AppDataV8, type TimetableProject } from '../../type
 import type { AppDataV9, CalendarEventV9, SubjectV9 } from '../../types/v9'
 import { normalizeSubjectText } from '../../lib/subjectSearch'
 import { isCompatibleAppDataV8, isSafeAppDataV8Update } from './v8'
+import { isSafeAcademicPeriodUpdateV9 } from '../academicPeriodSafetyV9'
 
 const subjectKeys = new Set([
   'id', 'name', 'shortName', 'color', 'applicableSchoolLevels', 'origin', 'projectId', 'timetableId',
@@ -182,6 +183,7 @@ export function asV8ValidationProjection(data: AppDataV9): AppDataV8 {
 /** V9 write guard retains the established V8 non-Subject safety checks. */
 export function isSafeAppDataV9Update(current: AppDataV9, next: AppDataV9): boolean {
   if (!isCompatibleAppDataV9(current) || !isCompatibleAppDataV9(next)) return false
+  if (isSafeAcademicPeriodUpdateV9(current, next)) return true
   const termTransitions = current.projects.filter((before) => {
     const after = next.projects.find((item) => item.id === before.id)
     return before.term === null && after !== undefined && after.term !== null

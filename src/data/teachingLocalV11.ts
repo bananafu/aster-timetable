@@ -1,7 +1,15 @@
 import type { AppDataV11, TeachingDraftLocalV1, TeachingPreferencesLocalV1 } from '../types/v11'
+import type { ScheduleViewPreference } from '../lib/scheduleDisplay'
 import { checkV11Evidence, type V11Receipt } from './storageV11'
 
 type Store = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
+/** Optional local view fields; these never enter the canonical V11 document. */
+export interface TeachingViewPreferencesV11 extends TeachingPreferencesLocalV1 {
+  lookupDirection?: 'class' | 'unit'
+  schedule?: ScheduleViewPreference
+  filters?: { from: string; through: string; search: string; chapterId: string; unitId: string
+    recordStatus: 'active' | 'cancelled' | 'all'; association: 'all' | 'linked' | 'unlinked' }
+}
 const prefix = 'toki-v11-teaching-local:'
 const part = (value: string) => encodeURIComponent(value)
 const base = (projectId: string, timetableId: string) => `${prefix}${part(projectId)}:${part(timetableId)}`
@@ -17,7 +25,9 @@ const iso = (v: unknown) => typeof v === 'string' && !Number.isNaN(Date.parse(v)
 
 export function readTeachingPreferencesV11(store: Store, data: AppDataV11,
   projectId: string, timetableId: string) {
-  const raw = store.getItem(teachingPreferencesKeyV11(projectId, timetableId))
+  let raw: string | null
+  try { raw = store.getItem(teachingPreferencesKeyV11(projectId, timetableId)) }
+  catch { return { preferences: null, staleFields: ['read-error'] } }
   const value = parse(raw)
   if (!object(value) || value.version !== 1 || value.projectId !== projectId
     || value.timetableId !== timetableId || !['class', 'compare', 'timeline'].includes(String(value.view))
@@ -27,15 +37,37 @@ export function readTeachingPreferencesV11(store: Store, data: AppDataV11,
     || value.subjectId !== null && typeof value.subjectId !== 'string') {
     return { preferences: null, staleFields: [] as string[] }
   }
-  const prefs = value as unknown as TeachingPreferencesLocalV1
+  const prefs = value as unknown as TeachingViewPreferencesV11
   const staleFields: string[] = []
   const clean = { ...prefs }
+  if (clean.lookupDirection !== undefined && !['class', 'unit'].includes(clean.lookupDirection)) {
+    delete clean.lookupDirection; staleFields.push('lookupDirection')
+  }
+  if (clean.schedule && (typeof clean.schedule.dayMode !== 'boolean' || typeof clean.schedule.showWeekend !== 'boolean'
+    || !Number.isInteger(clean.schedule.selectedDay) || clean.schedule.selectedDay < 0 || clean.schedule.selectedDay > 6
+    || !['all', 'school'].includes(clean.schedule.scope))) { delete clean.schedule; staleFields.push('schedule') }
+  if (clean.filters && (!object(clean.filters)
+    || !['from', 'through', 'search', 'chapterId', 'unitId'].every((key) => typeof clean.filters?.[key as 'from'] === 'string')
+    || !['active', 'cancelled', 'all'].includes(clean.filters.recordStatus)
+    || !['all', 'linked', 'unlinked'].includes(clean.filters.association))) {
+    delete clean.filters; staleFields.push('filters')
+  }
   if (clean.classId && !data.classes.some((x) => x.id === clean.classId && x.projectId === projectId)) {
     clean.classId = null; staleFields.push('classId')
   }
   if (clean.subjectId && !data.subjects.some((x) => x.id === clean.subjectId
     && x.projectId === projectId && x.timetableId === timetableId)) {
     clean.subjectId = null; staleFields.push('subjectId')
+  }
+  if (clean.filters) {
+    const revisions = data.outlineRevisions.filter((r) => data.courseOutlines.some((o) => o.id === r.outlineId
+      && o.projectId === projectId && o.timetableId === timetableId))
+    if (clean.filters.chapterId && !revisions.some((r) => r.chapters.some((c) => c.id === clean.filters!.chapterId))) {
+      clean.filters = { ...clean.filters, chapterId: '' }; staleFields.push('chapterId')
+    }
+    if (clean.filters.unitId && !revisions.some((r) => r.chapters.some((c) => c.units.some((u) => u.id === clean.filters!.unitId)))) {
+      clean.filters = { ...clean.filters, unitId: '' }; staleFields.push('unitId')
+    }
   }
   return { preferences: clean, staleFields }
 }

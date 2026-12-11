@@ -95,7 +95,7 @@ export function ProjectLifecycleView({ data, initialPage = 'root', onClose, onVi
   onClose: () => void
   renderAcademicSettings?: (page: 'schools' | 'periods') => ReactNode
   renderDataManagement?: (onImported: () => void) => ReactNode
-  jsonVersion?: 9 | 10
+  jsonVersion?: 9 | 10 | 11
   deletionMessage: (projectId: string) => string
 }) {
   const active = data.projects.find((item) => item.id === data.activeProjectId)

@@ -62,7 +62,10 @@ export function projectClassWorkspaceV11(data: AppDataV11, input: {
 export function compareClassesV11(data: AppDataV11, input: {
   projectId: string; timetableId: string; subjectId: string; classIds: string[]; date: string
 }) {
-  const assignments = input.classIds.map((classId) => activeAssignment(data, classId, input.subjectId, input.date))
+  const assignments = input.classIds.map((classId) => data.classOutlineAssignments.find((a) =>
+    a.projectId === input.projectId && a.timetableId === input.timetableId
+    && a.classId === classId && a.subjectId === input.subjectId
+    && a.effectiveStart <= input.date && (!a.effectiveEnd || a.effectiveEnd >= input.date)))
   const outlineId = assignments[0]?.outlineId
   if (!outlineId || assignments.some((x) => !x || x.outlineId !== outlineId)) {
     return { comparable: false as const, reason: 'different-outline-or-unassigned' as const, rows: [] }
@@ -72,12 +75,21 @@ export function compareClassesV11(data: AppDataV11, input: {
     const revision = data.outlineRevisions.find((x) => x.id === assignment.revisionId)
     for (const chapter of revision?.chapters ?? []) for (const unit of chapter.units) units.set(unit.id, unit.name)
   }
+  const statistics = new Map((assignments as ClassOutlineAssignmentV11[]).map((assignment) =>
+    [assignment.id, projectTeachingStatisticsV11(data, { ...input, classId: assignment.classId })]))
   return { comparable: true as const, outlineId,
     rows: [...units].map(([unitId, name]) => ({ unitId, name,
-      classes: (assignments as ClassOutlineAssignmentV11[]).map((assignment) => ({ classId: assignment.classId,
-        assignmentId: assignment.id,
+      classes: (assignments as ClassOutlineAssignmentV11[]).map((assignment) => {
+        const unit = data.outlineRevisions.find((r) => r.id === assignment.revisionId)?.chapters
+          .flatMap((c) => c.units).find((u) => u.id === unitId)
+        const actual = statistics.get(assignment.id)!.units
+          .find((u) => u.assignmentId === assignment.id && u.unitId === unitId)
+        return { classId: assignment.classId, assignmentId: assignment.id,
+        applicable: !!unit, plannedLessons: unit?.plannedLessons ?? null,
+        actualLessons: actual?.lessons.display ?? '0.00',
         status: data.unitProgressStates.find((s) => s.kind === 'outline-unit'
-          && s.assignmentId === assignment.id && s.unitId === unitId)?.status ?? 'unknown' })) })) }
+          && s.assignmentId === assignment.id && s.unitId === unitId)?.status ?? 'unknown' }
+      }) })) }
 }
 
 export function projectLessonTeachingV11(data: AppDataV11, input: {
@@ -111,5 +123,6 @@ export function projectTeachingTimelineV11(data: AppDataV11, input: {
     })) return false
     return true
   })
-  return input.oldestFirst ? all.reverse() : all
+  // Change date-group order only; retain the established ordering within each day.
+  return input.oldestFirst ? all.sort((a, b) => a.date.localeCompare(b.date)) : all
 }

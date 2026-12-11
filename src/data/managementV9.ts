@@ -9,8 +9,13 @@ import { createClassV8, deleteClassV8, getClassV8Impact, updateClassV8 } from '.
 import { copyProject, deleteProject, getProjectDeletionImpact } from './projectRuntimeV8'
 import { asV8ValidationProjection, isCompatibleAppDataV9, isSafeAppDataV9Update } from './validators/v9'
 import { requireProjectTermV9, retainUnsetProjectResourcesV9 } from './projectContractV9'
+import { isSafeAcademicPeriodUpdateV9 } from './academicPeriodSafetyV9'
 
 export interface EmptyProjectV9Input { name: string }
+export interface AcademicResourceDeleteAuthorizationV9 {
+  kind: 'school' | 'teaching-unit'; projectId: string; id: string
+  originalRaw: string; originalRevision: number; confirmed: true
+}
 export type ConfigureProjectTermV9Input = AcademicTermDescriptor
 
 const valid = (data: AppDataV9) => {
@@ -97,6 +102,38 @@ export function updateSchoolV9(data: AppDataV9, projectId: string, id: string, d
   const next = updateSchoolV8(asV8ValidationProjection(data), projectId, id, draft)
   return safe(data, { ...data, schools: retainUnsetProjectResourcesV9(data, next).schools })
 }
+export function getAcademicResourceImpactV9(data: AppDataV9, kind: AcademicResourceDeleteAuthorizationV9['kind'], id: string) {
+  const units = data.teachingUnits.filter((u) => kind === 'school' ? u.schoolId === id : u.id === id)
+  const ids = new Set(units.map((u) => u.id))
+  const references = [
+    ['班級', data.classes], ['科目配置', data.teachingUnitSubjects], ['固定課程', data.recurringLessons],
+    ['單日課程', data.oneOffLessons], ['課程異動', data.overrides], ['會議與活動', data.events], ['教學進度', data.teachingProgress],
+  ] as const
+  return { units, references: references.map(([label, rows]) => ({ label,
+    count: rows.filter((r) => typeof r.teachingUnitId === 'string' && ids.has(r.teachingUnitId)).length })),
+    warnings: data.migrationWarnings.filter((w) => w.entityId === id || w.entityId !== undefined && ids.has(w.entityId)).length }
+}
+/** School deletion removes only unreferenced owned configurations in one native transaction. */
+export function deleteAcademicResourceV9(data: AppDataV9, authorization: AcademicResourceDeleteAuthorizationV9): AppDataV9 {
+  valid(data); editableProject(data, authorization.projectId)
+  const key = authorization.kind === 'school' ? 'schools' : authorization.kind === 'teaching-unit' ? 'teachingUnits' : null
+  if (!key || authorization.confirmed !== true) throw new Error('刪除需要明確確認。')
+  const entity = data[key].find((row) => row.id === authorization.id && row.projectId === authorization.projectId)
+  if (!entity || JSON.stringify(entity) !== authorization.originalRaw) throw new Error('刪除對象已更新，請重新確認。')
+  const impact = getAcademicResourceImpactV9(data, authorization.kind, entity.id)
+  const referenced = impact.references.filter((r) => r.count)
+  if (referenced.length || impact.warnings) throw new Error(`仍有引用資料，無法刪除：${referenced.map((r) => `${r.label} ${r.count} 筆`).join('、')}${impact.warnings ? '；資料修復歷史' : ''}。請保留現有資料與歷史。`)
+  if (data[key].filter((row) => row.projectId === authorization.projectId).length <= 1) throw new Error('專案至少需要保留一所學校及一個學制。')
+  if (authorization.kind === 'school') {
+    const ids = new Set(impact.units.map((u) => u.id))
+    const teachingUnits = data.teachingUnits.filter((u) => !ids.has(u.id))
+    if (impact.units.length && !teachingUnits.some((u) => u.projectId === authorization.projectId)) throw new Error('專案至少需要保留一個學制。')
+    const next = { ...data, schools: data.schools.filter((s) => s.id !== entity.id), teachingUnits }
+    valid(next)
+    return next
+  }
+  return safe(data, { ...data, [key]: data[key].filter((row) => row.id !== entity.id) })
+}
 export function createTeachingUnitV9(data: AppDataV9, projectId: string, draft: TeachingUnitV8Draft, id: string): AppDataV9 {
   valid(data)
   if (isUnsetProject(data, projectId)) {
@@ -112,6 +149,17 @@ export function createTeachingUnitV9(data: AppDataV9, projectId: string, draft: 
 }
 export function updateTeachingUnitV9(data: AppDataV9, projectId: string, id: string, draft: TeachingUnitV8Draft): AppDataV9 {
   valid(data)
+  const existing = data.teachingUnits.find((u) => u.id === id && u.projectId === projectId)
+  if (existing && JSON.stringify({ ...existing, periods: draft.periods }) === JSON.stringify({ ...existing, ...draft })) {
+    editableProject(data, projectId)
+    const next = { ...data, teachingUnits: data.teachingUnits.map((u) => u.id === id
+      ? { ...u, periods: draft.periods.map((p) => ({ ...p, label: p.label.trim() })) } : u) }
+    if (JSON.stringify(next) === JSON.stringify(data)) return data
+    if (!isCompatibleAppDataV9(next) || !isSafeAcademicPeriodUpdateV9(data, next)) {
+      throw new Error('節次設定不合法、刪除被引用節次，或會新增課程衝堂；原資料已保留。')
+    }
+    return next
+  }
   if (isUnsetProject(data, projectId)) {
     editableProject(data, projectId)
     if (!data.teachingUnits.some((item) => item.id === id && item.projectId === projectId)) {
