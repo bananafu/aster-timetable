@@ -221,6 +221,7 @@ async function waitForVerifiedV9(expectedRevision: number) {
   }, { timeout: 3000 })
 }
 function add(label: string) {
+  if (!screen.queryByRole('button', { name: '新增' })) fireEvent.click(screen.getByRole('button', { name: '我的課表' }))
   fireEvent.click(screen.getByRole('button', { name: '新增' }))
   fireEvent.click(screen.getByRole('menuitem', { name: label }))
 }
@@ -244,8 +245,7 @@ function chooseLessonSubject(name: RegExp) {
   fireEvent.click(screen.getByRole('option', { name }))
 }
 function openAcademicSettings() {
-  fireEvent.click(screen.getByRole('button', { name: '專案設定' }))
-  fireEvent.click(screen.getByRole('button', { name: /學校與學制管理/ }))
+  fireEvent.click(screen.getByRole('button', { name: '管理學校與學制' }))
   fireEvent.click(screen.getByRole('button', { name: /學校與學制建立或修改/ }))
 }
 function unsetAcademicFixture(withTimetable = false) {
@@ -391,7 +391,8 @@ describe('formal V9 management composition', () => {
       ['meeting', '會議', '00', '05'], ['activity', '活動', '10', '55'],
     ] as const) {
       const before = revision()
-      fireEvent.click(within(dialog).getByRole('button', { name: `新增${label}` }))
+      fireEvent.click(within(dialog).getByRole('button', { name: /^新增$/ }))
+      fireEvent.change(within(dialog).getByLabelText('類型'), { target: { value: kind } })
       for (const name of ['開始小時', '結束小時']) {
         const options = [...within(dialog).getByLabelText<HTMLSelectElement>(name).options].map((item) => item.value)
         expect(options).toEqual(Array.from({ length: 24 }, (_, index) => String(index).padStart(2, '0')))
@@ -482,7 +483,8 @@ describe('formal V9 management composition', () => {
     expect(within(dialog).getByText('目前沒有會議或活動。')).toBeTruthy()
     for (const [kind, label] of [['meeting', '會議'], ['activity', '活動']] as const) {
       const before = revision()
-      fireEvent.click(within(dialog).getByRole('button', { name: `新增${label}` }))
+      fireEvent.click(within(dialog).getByRole('button', { name: /^新增$/ }))
+      fireEvent.change(within(dialog).getByLabelText('類型'), { target: { value: kind } })
       fireEvent.change(within(dialog).getByLabelText('事件名稱'), { target: { value: `${label}原名` } })
       fireEvent.click(within(dialog).getByRole('button', { name: '儲存' }))
       await waitForVerifiedV9(before + 1)
@@ -527,7 +529,7 @@ describe('formal V9 management composition', () => {
     expect(within(dialog).queryByText('其他教師會議')).toBeNull()
     expect(within(dialog).queryByText('其他專案會議')).toBeNull()
     expect(within(dialog).queryByText('未解析事件')).toBeNull()
-    fireEvent.click(within(dialog).getByRole('button', { name: '新增會議' }))
+    fireEvent.click(within(dialog).getByRole('button', { name: /^新增$/ }))
     expect(within(dialog).getByText('請明確選擇此事件所屬的學制。')).toBeTruthy()
     expect((within(dialog).getByRole('button', { name: '儲存' }) as HTMLButtonElement).disabled).toBe(true)
     expect(revision()).toBe(originalRevision)
@@ -574,13 +576,13 @@ describe('formal V9 management composition', () => {
     trigger.focus()
     fireEvent.click(trigger)
     const dialog = screen.getByRole('dialog', { name: '會議與活動' })
-    fireEvent.click(within(dialog).getByRole('button', { name: '新增會議' }))
+    fireEvent.click(within(dialog).getByRole('button', { name: /^新增$/ }))
     fireEvent.change(within(dialog).getByLabelText('事件名稱'), { target: { value: '未儲存草稿' } })
     vi.mocked(window.confirm).mockReturnValueOnce(false)
     fireEvent.keyDown(window, { key: 'Escape' })
     expect((within(dialog).getByLabelText('事件名稱') as HTMLInputElement).value).toBe('未儲存草稿')
     fireEvent.keyDown(window, { key: 'Escape' })
-    expect(within(dialog).getByRole('button', { name: '新增會議' })).toBeTruthy()
+    expect(within(dialog).getByRole('button', { name: /^新增$/ })).toBeTruthy()
     fireEvent.keyDown(window, { key: 'Escape' })
     expect(screen.queryByRole('dialog', { name: '會議與活動' })).toBeNull()
     expect(document.activeElement).toBe(trigger)
@@ -594,7 +596,7 @@ describe('formal V9 management composition', () => {
     fireEvent.click(screen.getByRole('button', { name: '會議與活動' }))
     const dialog = screen.getByRole('dialog', { name: '會議與活動' })
     expect(within(dialog).getByText('目前教師會議')).toBeTruthy()
-    expect((within(dialog).getByRole('button', { name: '新增會議' }) as HTMLButtonElement).disabled).toBe(true)
+    expect((within(dialog).getByRole('button', { name: /^新增$/ }) as HTMLButtonElement).disabled).toBe(true)
     fireEvent.click(within(within(dialog).getByText('目前教師會議').closest('.event-row') as HTMLElement)
       .getByRole('button', { name: '查看' }))
     expect((within(dialog).getByLabelText('事件名稱') as HTMLInputElement).value).toBe('目前教師會議')
@@ -619,7 +621,7 @@ describe('formal V9 management composition', () => {
     fireEvent.click(screen.getByRole('button', { name: '會議與活動' }))
     const eventDialog = screen.getByRole('dialog', { name: '會議與活動' })
     expect(within(eventDialog).getByText('請先選擇有效的專案與教師課表。')).toBeTruthy()
-    expect((within(eventDialog).getByRole('button', { name: '新增會議' }) as HTMLButtonElement).disabled).toBe(true)
+    expect((within(eventDialog).getByRole('button', { name: /^新增$/ }) as HTMLButtonElement).disabled).toBe(true)
     fireEvent.click(within(eventDialog).getByRole('button', { name: /^關閉$/ }))
     expect(writes).not.toHaveBeenCalled()
     entry.unmount()
@@ -827,6 +829,7 @@ describe('formal V9 management composition', () => {
     const f = fixture()
     await activate(f.data)
     await mount()
+    fireEvent.click(screen.getByRole('button', { name: '我的課表' }))
     const addTrigger = screen.getByRole('button', { name: '新增課程' })
     addTrigger.focus()
     fireEvent.click(addTrigger)
@@ -872,7 +875,8 @@ describe('formal V9 management composition', () => {
   it('keeps lesson entries disabled without a Timetable and follows each resource port capability', async () => {
     await activate(unsetAcademicFixture())
     await mount()
-    fireEvent.click(screen.getByRole('button', { name: '新增課程' }))
+    if (!screen.queryByRole('button', { name: '新增課程' })) fireEvent.click(screen.getByRole('button', { name: '我的課表' }))
+  fireEvent.click(screen.getByRole('button', { name: '新增課程' }))
     const choice = screen.getByRole('dialog', { name: '新增課程' })
     expect((within(choice).getByRole('button', { name: /新增固定課程/ }) as HTMLButtonElement).disabled).toBe(true)
     expect((within(choice).getByRole('button', { name: /新增單日課程/ }) as HTMLButtonElement).disabled).toBe(true)
@@ -886,7 +890,8 @@ describe('formal V9 management composition', () => {
     const f = fixture()
     await activate(f.data)
     await mount()
-    fireEvent.click(screen.getByRole('button', { name: '新增課程' }))
+    if (!screen.queryByRole('button', { name: '新增課程' })) fireEvent.click(screen.getByRole('button', { name: '我的課表' }))
+  fireEvent.click(screen.getByRole('button', { name: '新增課程' }))
     const loaded = loadAppDataV9(localStorage)
     const external = switchActiveProjectV9(loaded.document!, f.projectB)
     await persistAppDataV9(localStorage, loaded.document!, external, {
@@ -1160,7 +1165,8 @@ describe('formal V9 management composition', () => {
     const originalV7 = localStorage.getItem(APP_DATA_V7_KEY)
     const otherTeacherSubjects = stored().subjects.filter((item) => item.timetableId === 'teacher-b')
 
-    fireEvent.click(screen.getByRole('button', { name: '新增課程' }))
+    if (!screen.queryByRole('button', { name: '新增課程' })) fireEvent.click(screen.getByRole('button', { name: '我的課表' }))
+  fireEvent.click(screen.getByRole('button', { name: '新增課程' }))
     expect((screen.getByRole('button', { name: /新增單日課程/ }) as HTMLButtonElement).disabled).toBe(false)
     fireEvent.click(screen.getByRole('button', { name: /新增固定課程/ }))
     expect(screen.queryByRole('navigation', { name: '課程編輯範圍' })).toBeNull()
@@ -1203,7 +1209,8 @@ describe('formal V9 management composition', () => {
     const date = toDateKey(visibleMonday())
     const nextDate = toDateKey(addDays(fromDateKey(date), 1))
 
-    fireEvent.click(screen.getByRole('button', { name: '新增課程' }))
+    if (!screen.queryByRole('button', { name: '新增課程' })) fireEvent.click(screen.getByRole('button', { name: '我的課表' }))
+  fireEvent.click(screen.getByRole('button', { name: '新增課程' }))
     fireEvent.click(screen.getByRole('button', { name: /新增單日課程/ }))
     const editor = screen.getByRole('dialog', { name: '新增單日課程' })
     fireEvent.change(within(editor).getByLabelText('指定日期'), { target: { value: date } })
@@ -1526,7 +1533,8 @@ describe('formal V9 management composition', () => {
     await initializeFresh(f.data)
     await mount()
 
-    fireEvent.click(screen.getByRole('button', { name: '新增課程' }))
+    if (!screen.queryByRole('button', { name: '新增課程' })) fireEvent.click(screen.getByRole('button', { name: '我的課表' }))
+  fireEvent.click(screen.getByRole('button', { name: '新增課程' }))
     fireEvent.click(screen.getByRole('button', { name: /新增固定課程/ }))
     fireEvent.change(screen.getByLabelText('課程星期'), { target: { value: '3' } })
     fireEvent.change(screen.getByLabelText('課程節次'), { target: { value: String(f.seniorA.periods[1].id) } })
@@ -1570,7 +1578,8 @@ describe('formal V9 management composition', () => {
     await initializeFresh(f.data)
     const view = await mount()
 
-    fireEvent.click(screen.getByRole('button', { name: '新增課程' }))
+    if (!screen.queryByRole('button', { name: '新增課程' })) fireEvent.click(screen.getByRole('button', { name: '我的課表' }))
+  fireEvent.click(screen.getByRole('button', { name: '新增課程' }))
     fireEvent.click(screen.getByRole('button', { name: /新增固定課程/ }))
     fireEvent.change(screen.getByLabelText('課程星期'), { target: { value: '3' } })
     fireEvent.change(screen.getByLabelText('課程節次'), { target: { value: String(f.seniorA.periods[1].id) } })
@@ -1626,7 +1635,7 @@ describe('formal V9 management composition', () => {
     expect(useAppDataV4).not.toHaveBeenCalled()
   })
 
-  it('keeps a fixed-lesson draft open when an external V9 revision makes the editor stale', async () => {
+  it('keeps a fixed-lesson draft open when a conflicting update is rejected after an external revision', async () => {
     const f = readableFixture()
     await activate(f.data)
     await mount()
@@ -1638,7 +1647,7 @@ describe('formal V9 management composition', () => {
     const confirmed = await persistAppDataV9(localStorage, loaded.document!, external,
       { raw: loaded.rawDocument!, metadataRaw: loaded.rawMetadata!, revision: loaded.metadata!.documentRevision })
     fireEvent.click(screen.getByRole('button', { name: '儲存' }))
-    await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('草稿已保留'))
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('時間重疊'))
     expect(screen.getByRole('dialog', { name: '編輯課程' })).toBeTruthy()
     expect((screen.getByPlaceholderText('依班級預設') as HTMLInputElement).value).toBe('保留的舊草稿')
     expect(localStorage.getItem(APP_DATA_V9_KEY)).toBe(confirmed.raw)
@@ -1746,7 +1755,8 @@ describe('formal V9 management composition', () => {
   it('waits for the real Host receipt, blocks duplicate submissions and preserves a pending modal', async () => {
     await activate(fixture().data)
     await mount()
-    fireEvent.click(screen.getByRole('button', { name: '新增課程' }))
+    if (!screen.queryByRole('button', { name: '新增課程' })) fireEvent.click(screen.getByRole('button', { name: '我的課表' }))
+  fireEvent.click(screen.getByRole('button', { name: '新增課程' }))
     fireEvent.click(within(screen.getByRole('dialog', { name: '新增課程' }))
       .getByRole('button', { name: /管理科目/ }))
     fireEvent.click(screen.getByRole('button', { name: '＋ 新增科目' }))
@@ -1809,6 +1819,7 @@ describe('formal V9 management composition', () => {
     render(<FormalV9Composition />)
     await waitFor(() => expect(screen.getByText('資料目前為唯讀，已暫停寫入')).toBeTruthy())
     expect(screen.queryByRole('button', { name: '新增' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '我的課表' }))
     expect((screen.getByRole('button', { name: '新增課程' }) as HTMLButtonElement).disabled).toBe(true)
     expect((screen.getByRole('button', { name: /管理科目，/ }) as HTMLButtonElement).disabled).toBe(true)
     expect((screen.getByRole('button', { name: /管理班級，/ }) as HTMLButtonElement).disabled).toBe(true)

@@ -28,6 +28,7 @@ interface SidebarProps {
   workspaceUnavailableReasons?: Readonly<Record<string, string | undefined>>
   storageLabel?: string
   teachingEnabled?: boolean
+  academicManagementEnabled?: boolean
 }
 
 const navItems = [
@@ -36,7 +37,7 @@ const navItems = [
   { id: 'events', label: '會議與活動', icon: Users },
 ]
 
-export function Sidebar({ activePage, onNavigate, open, onOpen, onClose, storageStatus, projects, activeProjectId, onProjectChange, canManageResources = Boolean(activeProjectId) && storageStatus === 'saved', resourceMode = null, subjectCount, classCount, collapsed, onCollapsedChange, subjectManagerButtonRef, classManagerButtonRef, projectSelectionDisabled = false, workspaceUnavailableReason, workspaceUnavailableReasons, storageLabel, teachingEnabled = false }: SidebarProps) {
+export function Sidebar({ activePage, onNavigate, open, onOpen, onClose, storageStatus, projects, activeProjectId, onProjectChange, canManageResources = Boolean(activeProjectId) && storageStatus === 'saved', resourceMode = null, subjectCount, classCount, collapsed, onCollapsedChange, subjectManagerButtonRef, classManagerButtonRef, projectSelectionDisabled = false, workspaceUnavailableReason, workspaceUnavailableReasons, storageLabel, teachingEnabled = false, academicManagementEnabled = false }: SidebarProps) {
   const items = teachingEnabled ? [...navItems, { id: 'teaching', label: '教學進度', icon: ListChecks }] : navItems
   const statusLabel = storageLabel ?? (storageStatus === 'saved' ? '已儲存至此裝置'
     : storageStatus === 'conflict' ? '偵測到多分頁衝突'
@@ -66,6 +67,7 @@ export function Sidebar({ activePage, onNavigate, open, onOpen, onClose, storage
             </button>
           })}
           <p className="nav-label">資源</p>
+          {academicManagementEnabled && <button aria-label="管理學校與學制" title={collapsed ? '管理學校與學制' : undefined} onClick={() => { onNavigate('schools'); onClose() }}><GraduationCap size={19} strokeWidth={1.8} /><span className="sidebar-item-label">管理學校與學制</span></button>}
           <button ref={subjectManagerButtonRef} className={resourceMode === 'subjects' ? 'active' : ''} aria-current={resourceMode === 'subjects' ? 'page' : undefined} aria-label={`管理科目，已選 ${subjectCount} 科`} title={collapsed ? `管理科目・已選 ${subjectCount} 科` : undefined} disabled={!canManageResources} onClick={() => { onNavigate('subjects'); onClose() }}>
             <LibraryBig size={19} strokeWidth={1.8} /><span className="sidebar-item-label">管理科目</span><span className="sidebar-count" aria-hidden="true">{subjectCount}</span>
           </button>

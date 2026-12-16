@@ -296,6 +296,7 @@ export interface OneOffDraftInput {
 }
 
 export async function openOneOffDraft(page: Page, input: OneOffDraftInput): Promise<Locator> {
+  await page.getByRole('button', { name: '我的課表', exact: true }).click()
   await page.getByRole('button', { name: '新增課程' }).click()
   await page.getByRole('button', { name: /新增單日課程/ }).click()
   const dialog = page.getByRole('dialog', { name: '新增單日課程' })

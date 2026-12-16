@@ -40,6 +40,7 @@ export function FormalEventManagerV9({ data, selection, revision, events, port, 
   const initialEvent = events.find((item) => item.id === initialEventId)
   const [stage, setStage] = useState<Stage>(initialEvent ? 'edit' : 'list')
   const [kind, setKind] = useState<Kind>(initialEvent?.type === 'activity' ? 'activity' : 'meeting')
+  const [baseKind, setBaseKind] = useState<Kind>(initialEvent?.type === 'activity' ? 'activity' : 'meeting')
   const [eventId, setEventId] = useState<string | null>(initialEvent?.id ?? null)
   const [draft, setDraft] = useState<Draft>(() => initialEvent ? fromEvent(initialEvent) : initialDraft(toDateKey(new Date())))
   const [baseDraft, setBaseDraft] = useState<Draft>(() => initialEvent ? fromEvent(initialEvent) : initialDraft(toDateKey(new Date())))
@@ -62,7 +63,8 @@ export function FormalEventManagerV9({ data, selection, revision, events, port, 
       : eligibleUnits.length === 1 ? eligibleUnits[0].id : ''
   const writable = Boolean(port?.writable && scopeCurrent && scopeValid)
   const busy = Boolean(port?.pending || submitting.current)
-  const dirty = stage === 'create' || stage === 'edit' ? JSON.stringify(draft) !== JSON.stringify(baseDraft) : false
+  const dirty = stage === 'create' || stage === 'edit'
+    ? JSON.stringify(draft) !== JSON.stringify(baseDraft) || kind !== baseKind : false
   const close = () => {
     if (busy) return
     if (stage === 'delete') { setStage('edit'); return }
@@ -74,7 +76,7 @@ export function FormalEventManagerV9({ data, selection, revision, events, port, 
   }
   const openCreate = (nextKind: Kind) => {
     const next = initialDraft(toDateKey(new Date()))
-    setDraft(next); setBaseDraft(next); setBaseRevision(revision); setKind(nextKind)
+    setDraft(next); setBaseDraft(next); setBaseRevision(revision); setKind(nextKind); setBaseKind(nextKind)
     setSelectedUnitId('')
     setMinuteTouched({ startTime: false, endTime: false })
     setEventId(null); setError(''); setNotice(''); setStage('create')
@@ -84,7 +86,7 @@ export function FormalEventManagerV9({ data, selection, revision, events, port, 
     setDraft(next); setBaseDraft(next); setBaseRevision(revision)
     setSelectedUnitId('')
     setMinuteTouched({ startTime: false, endTime: false })
-    setEventId(item.id); setKind(item.type as Kind); setError(''); setNotice(''); setStage('edit')
+    setEventId(item.id); setKind(item.type as Kind); setBaseKind(item.type as Kind); setError(''); setNotice(''); setStage('edit')
   }
   const submit = async (operation: () => Promise<{ selectionCurrent: boolean }>, success: string) => {
     if (busy || !writable || revision !== baseRevision) {
@@ -110,7 +112,7 @@ export function FormalEventManagerV9({ data, selection, revision, events, port, 
         && draft[field].slice(3) === baseDraft[field].slice(3))
     const endDate = kind === 'activity' ? draft.endDate : draft.date
     if (!port || !chosenUnitId || !draft.title.trim() || endDate < draft.date
-      || (!draft.allDay && (!draft.startTime || !draft.endTime
+      || ((kind === 'meeting' || !draft.allDay) && (!draft.startTime || !draft.endTime
         || `${endDate}T${draft.endTime}` <= `${draft.date}T${draft.startTime}`
         || !validMinute('startTime') || !validMinute('endTime')))) {
       setError('請確認名稱、日期、時間與合法的學制歸屬。'); return
@@ -155,9 +157,7 @@ export function FormalEventManagerV9({ data, selection, revision, events, port, 
       {notice && <p role="status" className="settings-empty">{notice}</p>}
       <div className="form-actions formal-event-actions"><button type="button" onClick={onClose}>關閉</button>
         <button type="button" className="primary-button" disabled={!writable || busy || units.length === 0}
-          onClick={() => openCreate('meeting')}>新增會議</button>
-        <button type="button" className="primary-button" disabled={!writable || busy || units.length === 0}
-          onClick={() => openCreate('activity')}>新增活動</button></div>
+          onClick={() => openCreate('meeting')}>新增</button></div>
     </div>}
     {(stage === 'create' || stage === 'edit') && <form className="form-grid" onSubmit={save}>
       <p className="full">{stage === 'create' ? `新增${label(kind)}` : `編輯${label(kind)}`}</p>
@@ -168,12 +168,15 @@ export function FormalEventManagerV9({ data, selection, revision, events, port, 
           endDate: draft.endDate === draft.date ? event.target.value : draft.endDate }); setSelectedUnitId('') }} /></label>
       {kind === 'activity' && <label>迄日<input type="date" value={draft.endDate} required disabled={!writable || busy}
         onChange={(event) => { setDraft({ ...draft, endDate: event.target.value }); setSelectedUnitId('') }} /></label>}
-      <label>類型<input value={label(kind)} disabled /></label>
-      {kind === 'activity' && <label className="full"><input type="checkbox" checked={draft.allDay}
+      <label>類型<select value={kind} disabled={stage === 'edit' || !writable || busy}
+        onChange={(event) => { setKind(event.target.value as Kind); setError('') }}>
+        <option value="meeting">會議</option><option value="activity">活動</option></select></label>
+      {kind === 'activity' && <label className="full checkbox-row formal-event-all-day"><input type="checkbox" checked={draft.allDay}
         disabled={!writable || busy} onChange={(event) => setDraft({ ...draft,
-          allDay: event.target.checked, startTime: event.target.checked ? '' : '12:20',
-          endTime: event.target.checked ? '' : '13:00' })} /> 全天活動</label>}
-      {!draft.allDay && <div className="full one-off-time-grid formal-event-time-grid">
+          allDay: event.target.checked,
+          startTime: event.target.checked ? draft.startTime : draft.startTime || '12:20',
+          endTime: event.target.checked ? draft.endTime : draft.endTime || '13:00' })} /> 全天活動</label>}
+      {!(kind === 'activity' && draft.allDay) && <div className="full one-off-time-grid formal-event-time-grid">
         {(['startTime', 'endTime'] as const).map((field) => <FiveMinuteTimeField key={field}
           label={field === 'startTime' ? '開始' : '結束'} hour={draft[field].slice(0, 2)}
           minute={draft[field].slice(3)} disabled={!writable || busy}

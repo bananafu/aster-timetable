@@ -50,7 +50,7 @@ type TimetableDialog = {
   actions: Actions['timetable']
   impact: { lessons: number; overrides: number; oneOffLessons: number }
 }
-type LifecycleDialog = { initialPage: 'root' | 'blank' | 'term'; data: ProjectLifecycleViewData;
+type LifecycleDialog = { initialPage: 'root' | 'blank' | 'term' | 'schools'; data: ProjectLifecycleViewData;
   actions: ProjectLifecycleActions; deletionMessage: (id: string) => string }
 type PendingTerm = { projectId: string; raw: string; revision: number; attemptId: string }
 type SubjectPort = ReturnType<typeof useFormalSubjectManagementV9Adapter>
@@ -334,10 +334,11 @@ export function FormalV9Workspace({ data, selection, onProjectChange, onTimetabl
       deletionMessage: (id) => deletionMessage(viewData, actions, id) })
   }, [pendingTerm, data, host, selection.projectId, lifecycle, modalOpen, pending, actions, viewData,
     formal?.management.port.verifyProjectedReceipt])
-  const openLifecycle = (initialPage: 'root' | 'blank') => {
-    if (!actions || !controller || !viewData || modalOpen || pending) return
+  const openLifecycle = (initialPage: 'root' | 'blank' | 'schools', afterTeachingLeave = false) => {
+    if (!actions || !controller || !viewData || modalOpen && !afterTeachingLeave || pending) return
     clearFeedback()
-    modalReturnSelector.current = initialPage === 'blank' ? '.topbar-add > button' : '.sidebar [aria-label="專案設定"]'
+    modalReturnSelector.current = initialPage === 'blank' ? '.topbar-add > button'
+      : initialPage === 'schools' ? '.sidebar [aria-label="管理學校與學制"]' : '.sidebar [aria-label="專案設定"]'
     modalTrigger.current = document.querySelector<HTMLElement>(modalReturnSelector.current)
     const snapshot = viewData
     setLifecycle({ initialPage, data: snapshot, actions: lifecycleActions(actions, closeLifecycle, queueCreatedTerm),
@@ -431,6 +432,7 @@ export function FormalV9Workspace({ data, selection, onProjectChange, onTimetabl
           if (page === 'dashboard' || page === 'timetable' || page === 'teaching') setActivePage(page)
           else if (page === 'subjects' || page === 'classes') setResource({ mode: page, source: 'workspace' })
           else if (page === 'events') { setEventToEditId(null); setEventManagerOpen(true) }
+          else if (page === 'schools') openLifecycle('schools', true)
         })
         return
       }
@@ -445,11 +447,13 @@ export function FormalV9Workspace({ data, selection, onProjectChange, onTimetabl
           timetableId: selection.timetableId, schoolId: null, teachingUnitId: null })
       }
       if (page === 'settings') openLifecycle('root')
+      if (page === 'schools') openLifecycle('schools')
     }} open={sidebarOpen} onOpen={() => setSidebarOpen(true)} onClose={() => setSidebarOpen(false)}
       collapsed={sidebarCollapsed} onCollapsedChange={setSidebarCollapsed} storageStatus={status} storageLabel={storageLabel}
       projects={data.projects} activeProjectId={selection.projectId} projectSelectionDisabled={modalOpen || pending}
       onProjectChange={(id) => { if (teaching?.recordOpen) { teaching.requestNavigation(() => onProjectChange(id)); return }; if (modalOpen || pending) return; clearFeedback(); onProjectChange(id) }}
       canManageResources={Boolean(project) && writable} resourceMode={resource?.mode ?? null}
+      academicManagementEnabled={Boolean(project) && Boolean(academicPort)}
       subjectCount={subjectPort?.view?.configuredSubjects.length ?? 0} classCount={classPort?.classes.length ?? 0}
       subjectManagerButtonRef={subjectTrigger} classManagerButtonRef={classTrigger} teachingEnabled={!!teaching} />
     <main className={`main-area ${sidebarCollapsed ? 'sidebar-is-collapsed' : ''}`}>
@@ -457,7 +461,7 @@ export function FormalV9Workspace({ data, selection, onProjectChange, onTimetabl
         onWeekChange={(offset) => setWeekStart((current) => addDays(current, offset))}
         onToday={() => setWeekStart(startOfWeek(new Date(), 0))}
         onMenu={() => setSidebarOpen(true)} readOnly={!hostWritable}
-        addActions={source.kind === 'preview' ? [] : [{ id: 'project', label: '新增專案', onSelect: () => openLifecycle('blank'), disabled: modalOpen || pending },
+        addActions={source.kind === 'preview' || activePage === 'dashboard' ? [] : [{ id: 'project', label: '新增專案', onSelect: () => openLifecycle('blank'), disabled: modalOpen || pending },
           { id: 'timetable', label: '新增空白課表', onSelect: () => openTimetable('create'),
             disabled: !project || modalOpen || pending, reason: !project ? '請先建立課表專案。' : undefined }]} />
       {viewData && (!project && projectActions
@@ -477,9 +481,7 @@ export function FormalV9Workspace({ data, selection, onProjectChange, onTimetabl
         </section>
         {activePage === 'teaching' && teaching?.workspace}
         {activePage === 'dashboard' && <section className="panel overview-panel">
-          <div className="panel-heading"><div><h2>本週行事曆</h2><p>課程、會議與活動依實際日期和時間排列，包含週末與已取消課程。</p></div>
-            {source.kind === 'formal' && project && <button className="primary-button" data-course-add
-              onClick={openAddChoice} disabled={!canOpenAddChoice}><Plus size={16} />新增課程</button>}</div>
+          <div className="panel-heading"><div><h2>本週行事曆</h2><p>課程、會議與活動依實際日期和時間排列，包含週末與已取消課程。</p></div></div>
           <OverviewCalendar mode="resolved" weekStart={weekStart} readStatus={calendarReadStatus}
             projectId={project.id} timetableId={timetable?.id} dragUnits={units}
             onLessonDrop={source.kind === 'formal' && writable && timetable
@@ -522,7 +524,7 @@ export function FormalV9Workspace({ data, selection, onProjectChange, onTimetabl
       revision={host?.revision ?? 0} events={eventResult.value} port={eventPort}
       initialEventId={eventToEditId}
       onClose={() => setEventManagerOpen(false)} />}
-    {lifecycle && academicPort && <ProjectLifecycleView {...lifecycle} pending={pending} readOnly={!writable} protectDrafts
+    {lifecycle && academicPort && <ProjectLifecycleView {...lifecycle} pending={pending} readOnly={!writable} protectDrafts externalAcademicManagement
       jsonVersion={formal?.management.jsonVersion}
       onClose={closeLifecycle} renderAcademicSettings={(page) =>
         <FormalAcademicSettingsV9 port={academicPort} page={page} />}

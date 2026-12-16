@@ -25,7 +25,8 @@ for (const [engine, browserType] of [
           ['meeting', '會議', '00', '05'], ['activity', '活動', '10', '55'],
         ] as const) {
           await trigger.click()
-          await dialog.getByRole('button', { name: `新增${label}` }).click()
+          await dialog.getByRole('button', { name: '新增', exact: true }).click()
+          await dialog.getByLabel('類型').selectOption(kind)
           const startHour = dialog.getByLabel('開始小時')
           const startMinuteSelect = dialog.getByLabel('開始分鐘')
           const endHour = dialog.getByLabel('結束小時')

@@ -16,6 +16,7 @@ test('Formal V9 AddChoice reuses resource managers and returns to the four-entry
     expect(fixture).toMatchObject({ validDocument: true, writeEvidenceValid: true,
       runtime: 'v9', v9Status: 'active' })
     await reloadFormalV9(page)
+    await page.getByRole('button', { name: '我的課表', exact: true }).click()
 
     const addTrigger = page.getByRole('button', { name: '新增課程' })
     await addTrigger.click()
@@ -52,7 +53,7 @@ test('Formal V9 AddChoice reuses resource managers and returns to the four-entry
 
     await choice.getByRole('button', { name: '關閉對話框' }).click()
     await expect(choice).toBeHidden()
-    await expect(page.getByRole('heading', { name: '本週行事曆' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: '跨校週課表' })).toBeVisible()
     await expect(addTrigger).toBeFocused()
 
     const createdClass = await page.evaluate((dataKey) => {
@@ -64,6 +65,7 @@ test('Formal V9 AddChoice reuses resource managers and returns to the four-entry
     await reloadFormalV9(page)
     await expect(page.getByText('已儲存至此裝置', { exact: true })).toHaveText('已儲存至此裝置')
     await expect(page.getByRole('button', { name: '管理班級，2 個有效班級' })).toBeVisible()
+    await page.getByRole('button', { name: '我的課表', exact: true }).click()
     await page.getByRole('button', { name: '新增課程' }).click()
     choice = page.getByRole('dialog', { name: '新增課程' })
     await expect(choice.getByRole('button', { name: /新增固定課程|新增單日課程|管理科目|管理班級/ }))

@@ -6,7 +6,8 @@ import { getMoveTargetConflicts, resolveProjectDay } from '../lib/scheduleV4'
 import type { LessonDragIntent } from '../lib/lessonDrag'
 import { classDisplayName } from '../lib/classes'
 import { findProjectSubject, selectProjectSubjects, selectProjectSubjectsForLevel } from '../data/subjectSelectorsV8'
-import type { AppDataV4, DayOfWeek, WeekPattern } from '../types'
+import { recurringLessonsConflictV8 } from '../data/recurringLessonsV8'
+import type { AppDataV4, AppDataV8, DayOfWeek, WeekPattern } from '../types'
 import { Modal } from './Modal'
 import { SubjectCombobox } from './SubjectCombobox'
 import type { StoragePersistence, StorageStatus } from '../hooks/useLocalStorage'
@@ -130,6 +131,7 @@ function messageFor(error: unknown) {
     || code === 'readback-failure' || code === 'backup-failure' || code === 'backup-readback-failure'
     || code === 'backup-rotation-failure') return 'Host 未完成並驗證這次操作；資料未回報為成功，草稿已保留。'
   if (code === 'referenced') return '此固定課程仍有異動、單日課、進度或歷史版本引用，目前不能直接修改或刪除。'
+  if (code === 'conflict') return '教師課表已有時間重疊的課程，請確認衝突課程、輪週與節次時間。'
   if (error.message.includes('occupied')) return '目標時間已有課程。請改用交換、勾選保留衝堂，或取消操作。'
   if (error.message.includes('matching real-time')) return '跨校交換需要雙方學制設定都有完全相同起訖時間的節次。'
   if (error.message.includes('already has an override')) return '這堂課在指定日期已有異動，請先處理既有異動。'
@@ -144,6 +146,24 @@ function messageFor(error: unknown) {
   if (error.message.includes('Period does not belong')) return '請選擇目前學制課堂時間表中的節次。'
   if (error.message.includes('School and teaching unit')) return '所選學校與學制不相符，請重新選擇。'
   return '課程資料未通過驗證，請確認日期、歸屬、班級與節次。'
+}
+
+function recurringConflictDetails(data: AppDataV4, draft: LessonDraftV4, excludedId?: string): string | null {
+  const unit = data.teachingUnits.find((item) => item.id === draft.teachingUnitId)
+  if (!unit || !draft.timetableId) return null
+  const previous = excludedId ? data.recurringLessons.find((item) => item.id === excludedId) : undefined
+  const sameUnit = previous?.teachingUnitId === unit.id
+  const candidate = { ...draft, timetableId: draft.timetableId, id: 'candidate', seriesId: 'candidate', origin: 'user' as const,
+    effectiveStart: sameUnit ? previous.effectiveStart : unit.startDate,
+    effectiveEnd: sameUnit ? previous.effectiveEnd : unit.endDate }
+  const conflict = (data as AppDataV8).recurringLessons.find((item) => item.id !== excludedId
+    && recurringLessonsConflictV8(data as AppDataV8, item, candidate))
+  if (!conflict) return null
+  const otherUnit = data.teachingUnits.find((item) => item.id === conflict.teachingUnitId)
+  const period = otherUnit?.periods.find((item) => item.id === conflict.periodId)
+  const subject = data.subjects.find((item) => item.id === conflict.subjectId)?.name ?? '未知科目'
+  const className = data.classes.find((item) => item.id === conflict.classId)?.name ?? '未知班級'
+  return `與「${subject}・${className}」衝堂：${dayLabel[conflict.day]}、${conflict.weekPattern === 'every' ? '每週' : `${conflict.weekPattern} 週`}、${period?.label ?? `第 ${conflict.periodId} 節`} ${period?.startTime ?? ''}–${period?.endTime ?? ''}。請調整輪週或實際上課時間。`
 }
 
 export function LessonEditor({ data, setData, fixedLessonPort, timetableId: selectedTimetableId, lessonId, occurrenceDate, occurrenceOverrideId, dragIntent, context, onOpenSettings, onManageResource, onClose, onSaved, storageStatus = 'saved', teachingInfo, hideTeachingUnitNames = false }: Props) {
@@ -401,9 +421,10 @@ export function LessonEditor({ data, setData, fixedLessonPort, timetableId: sele
       }
       setPreview({ ...buildChange(), source: data })
     } catch (reason) {
-      const message = messageFor(reason)
-      setError(fixedLessonPort && message === '課程資料未通過驗證，請確認日期、歸屬、班級與節次。'
-        ? 'V9 Host 未完成並驗證這次操作；資料未回報為成功，草稿已保留。' : message)
+      const code = reason !== null && typeof reason === 'object' && 'code' in reason ? reason.code : null
+      setError(code === 'conflict' && (!lesson || mode === 'basic')
+        ? recurringConflictDetails(data, draft, lesson?.id) ?? messageFor(reason)
+        : messageFor(reason))
       setPreview(null)
     }
   }

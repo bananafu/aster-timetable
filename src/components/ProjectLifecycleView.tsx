@@ -90,12 +90,13 @@ export function FirstUseView({ data, onViewArchived, actions, example, pending =
 
 export function ProjectLifecycleView({ data, initialPage = 'root', onClose, onViewArchived, actions,
   pending = false, readOnly = false, protectDrafts = false, renderAcademicSettings,
-  renderDataManagement, deletionMessage, jsonVersion = 9 }: SharedProps & {
-  initialPage?: 'root' | 'blank' | 'term'
+  renderDataManagement, deletionMessage, jsonVersion = 9, externalAcademicManagement = false }: SharedProps & {
+  initialPage?: 'root' | 'blank' | 'term' | 'schools'
   onClose: () => void
   renderAcademicSettings?: (page: 'schools' | 'periods') => ReactNode
   renderDataManagement?: (onImported: () => void) => ReactNode
   jsonVersion?: 9 | 10 | 11
+  externalAcademicManagement?: boolean
   deletionMessage: (projectId: string) => string
 }) {
   const active = data.projects.find((item) => item.id === data.activeProjectId)
@@ -179,15 +180,15 @@ export function ProjectLifecycleView({ data, initialPage = 'root', onClose, onVi
     try { await actions.deleteProject(projectId) } catch { setError('目前無法安全刪除專案。') }
   }
 
-  const goBack = () => setPage(['schools-settings', 'periods'].includes(page) ? 'schools' : 'root')
+  const goBack = () => { if (page === 'schools' && externalAcademicManagement) close(); else setPage(['schools-settings', 'periods'].includes(page) ? 'schools' : 'root') }
   const menuItem = (label: string, description: string, target: typeof page, disabled = false,
     allowReadOnly = false) => <button type="button"
       disabled={disabled || pending || (readOnly && !allowReadOnly)} className="settings-menu-item"
       onClick={() => setPage(target)}><span><strong>{label}</strong><small>{description}</small></span><ChevronRight size={17} /></button>
 
   const content = <>
-    {page !== 'root' && <div className="settings-breadcrumb"><button type="button" onClick={goBack}><ChevronLeft size={15} />返回上一層</button></div>}
-    {page === 'root' && <nav className="settings-menu" aria-label="專案管理">{active && menuItem('目前專案名稱', active.name, 'name')}{active?.term === null && actions.configureTerm && menuItem('學期設定', '設定學年度與學期', 'term')}{active && menuItem('學校與學制管理', '學校、學制與課堂時間表', 'schools', !renderAcademicSettings)}{data.projects.length > 0 && menuItem('複製為新學期', '複製固定設定並重新確認日期', 'copy')}{menuItem('歷史與專案管理', '封存、查看、重新啟用或刪除', 'history')}{renderDataManagement && menuItem('資料管理', `手動匯出或安全替換 Formal V${jsonVersion} JSON`, 'data', false, true)}</nav>}
+    {page !== 'root' && <div className="settings-breadcrumb"><button type="button" onClick={goBack}><ChevronLeft size={15} />{externalAcademicManagement && page === 'schools' ? '返回' : '返回上一層'}</button></div>}
+    {page === 'root' && <nav className="settings-menu" aria-label="專案管理">{active && menuItem('目前專案名稱', active.name, 'name')}{active?.term === null && actions.configureTerm && menuItem('學期設定', '設定學年度與學期', 'term')}{!externalAcademicManagement && active && menuItem('學校與學制管理', '學校、學制與課堂時間表', 'schools', !renderAcademicSettings)}{data.projects.length > 0 && menuItem('複製為新學期', '複製固定設定並重新確認日期', 'copy')}{menuItem('歷史與專案管理', '封存、查看、重新啟用或刪除', 'history')}{renderDataManagement && menuItem('資料管理', `手動匯出或安全替換 Formal V${jsonVersion} JSON`, 'data', false, true)}</nav>}
     {page === 'schools' && <nav className="settings-menu" aria-label="學校與學制管理">{menuItem('學校與學制', '建立或修改學校、識別色、日期與輪週規則', 'schools-settings')}{menuItem('課堂時間表', '管理所選學制的節次與起訖時間', 'periods')}</nav>}
     {page === 'schools-settings' && renderAcademicSettings?.('schools')}
     {page === 'periods' && renderAcademicSettings?.('periods')}
@@ -200,7 +201,7 @@ export function ProjectLifecycleView({ data, initialPage = 'root', onClose, onVi
     {page === 'history' && data.migrationWarnings.length > 0 && <section className="migration-warning-list"><strong>資料遷移警告</strong><p>以下資料仍完整保留，不會自動套用或刪除。</p>{data.migrationWarnings.map((warning) => <div className="warning-row" key={warning.id}><div><strong>{warning.entityType === 'override' ? '未歸屬的單日異動' : '待確認資料'}</strong><p>紀錄 ID {warning.entityId}</p><p>{warning.message}</p></div></div>)}</section>}
     {error && <p className="form-error" role="alert">{error}</p>}
   </>
-  return <Modal title="專案設定" subtitle={page === 'root' ? '選擇要管理的項目。' : `目前位置：專案管理 / ${page === 'schools' ? '學校與學制管理' : page === 'schools-settings' ? '學校與學制管理 / 學校與學制' : page === 'periods' ? '學校與學制管理 / 課堂時間表' : page === 'name' ? '目前專案名稱' : page === 'blank' ? '建立新專案' : page === 'term' ? '學期設定' : page === 'copy' ? '複製為新學期' : page === 'data' ? '資料管理' : '歷史與專案管理'}`} onClose={close}>
+  return <Modal title={externalAcademicManagement && ['schools', 'schools-settings', 'periods'].includes(page) ? '管理學校與學制' : '專案設定'} subtitle={page === 'root' || page === 'schools' ? '選擇要管理的項目。' : `目前位置：${externalAcademicManagement && ['schools-settings', 'periods'].includes(page) ? '' : '專案管理 / '}${page === 'schools-settings' ? '學校與學制管理 / 學校與學制' : page === 'periods' ? '學校與學制管理 / 課堂時間表' : page === 'name' ? '目前專案名稱' : page === 'blank' ? '建立新專案' : page === 'term' ? '學期設定' : page === 'copy' ? '複製為新學期' : page === 'data' ? '資料管理' : '歷史與專案管理'}`} onClose={close}>
     <div className="project-settings">{protectDrafts
       ? <fieldset disabled={locked && page !== 'root' && page !== 'data'} style={{ display: 'contents' }}>{content}</fieldset> : content}</div>
   </Modal>

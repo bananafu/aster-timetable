@@ -34,6 +34,7 @@ test('Formal V9 OneOff CRUD survives reload and delete creates verified backup e
 
     const createDate = dateKeyAtStartOfBrowserWeek(1)
     const editDate = dateKeyAtStartOfBrowserWeek(2)
+    await page.getByRole('button', { name: '我的課表', exact: true }).click()
     await page.getByRole('button', { name: '新增課程' }).click()
     await page.getByRole('button', { name: /新增單日課程/ }).click()
     const createDialog = page.getByRole('dialog', { name: '新增單日課程' })
