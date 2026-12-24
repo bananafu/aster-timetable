@@ -8,10 +8,6 @@ test('disposable Chromium contexts keep test-origin storage isolated', async ({ 
   expect(browser.browserType().name()).toBe('chromium')
   const firstContext = await browser.newContext()
   const secondContext = await browser.newContext()
-  await Promise.all([firstContext, secondContext].map((context) => context.route(
-    /^https:\/\/fonts\.(?:googleapis|gstatic)\.com\//,
-    (route) => route.abort('blockedbyclient'),
-  )))
   try {
     const [firstPage, secondPage] = await Promise.all([
       firstContext.newPage(),

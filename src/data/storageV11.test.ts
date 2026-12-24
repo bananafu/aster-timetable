@@ -84,7 +84,7 @@ describe('V11 fixture-only activation and cross-version safety', () => {
     await readyTeachingV10(store)
     await activateV11FromV10(store, await preflightV11Migration(store))
     const v11 = await checkV11Evidence(store)
-    const updated = await persistAppDataV11(store, v11.document!, (d) => createOutlineV11(d, {
+    const updated = await persistAppDataV11(store, v11.document!, (d) => createOutlineV11(d, { name: 'Test plan',
       id: uid(701), revisionId: uid(702), projectId: d.activeProjectId!, timetableId: 'teacher-a',
       subjectId: 'subject-a', chapters: [], at }), {
       raw: v11.raw!, metadataRaw: v11.metadataRaw!, revision: v11.metadata!.revision })
@@ -226,7 +226,7 @@ describe('V11 fixture-only activation and cross-version safety', () => {
       if (key === APP_DATA_V11_KEY) throw new Error('candidate fixture failure')
       originalSet(key, value)
     })
-    await expect(persistAppDataV11(store, before.document!, (x) => createOutlineV11(x, {
+    await expect(persistAppDataV11(store, before.document!, (x) => createOutlineV11(x, { name: 'Test plan',
       id: uid(703), revisionId: uid(704), projectId: x.activeProjectId!,
       timetableId: 'teacher-a', subjectId: 'subject-a', chapters: [], at }), {
       raw: before.raw!, metadataRaw: before.metadataRaw!, revision: before.metadata!.revision }))
@@ -264,7 +264,7 @@ describe('V11 fixture-only activation and cross-version safety', () => {
         }
       }
     })
-    await expect(persistAppDataV11(store, before.document!, (x) => createOutlineV11(x, {
+    await expect(persistAppDataV11(store, before.document!, (x) => createOutlineV11(x, { name: 'Test plan',
       id: uid(705), revisionId: uid(706), projectId: x.activeProjectId!,
       timetableId: 'teacher-a', subjectId: 'subject-a', chapters: [], at }), {
       raw: before.raw!, metadataRaw: before.metadataRaw!, revision: before.metadata!.revision }))
@@ -279,7 +279,7 @@ describe('V11 fixture-only activation and cross-version safety', () => {
     await readyTeachingV10(store)
     await activateV11FromV10(store, await preflightV11Migration(store))
     const before = await checkV11Evidence(store)
-    const imported = createOutlineV11(before.document!, { id: uid(707), revisionId: uid(708),
+    const imported = createOutlineV11(before.document!, { name: 'Test plan', id: uid(707), revisionId: uid(708),
       projectId: before.document!.activeProjectId!, timetableId: 'teacher-a', subjectId: 'subject-a',
       chapters: [], at })
     const original = { raw: before.raw!, metadataRaw: before.metadataRaw!, revision: before.metadata!.revision }
@@ -308,7 +308,7 @@ describe('V11 fixture-only activation and cross-version safety', () => {
     await activateV11FromV10(store, await preflightV11Migration(store))
     const active = await checkV11Evidence(store)
     const expected = { raw: active.raw!, metadataRaw: active.metadataRaw!, revision: active.metadata!.revision }
-    const candidateRaw = JSON.stringify(createOutlineV11(active.document!, { id: uid(709),
+    const candidateRaw = JSON.stringify(createOutlineV11(active.document!, { name: 'Test plan', id: uid(709),
       revisionId: uid(710), projectId: active.document!.activeProjectId!,
       timetableId: 'teacher-a', subjectId: 'subject-a', chapters: [], at }))
     const preview = await prepareV11Replacement(store, candidateRaw, expected)

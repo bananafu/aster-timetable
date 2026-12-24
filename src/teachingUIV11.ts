@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 import type { ScheduleViewPreference } from './lib/scheduleDisplay'
 import type { ScheduleDisplayOccurrence } from './lib/scheduleDisplay'
-import type { AppDataV11, TeachingScopeV11, TeachingSessionV11 } from './types/v11'
+import type { AppDataV11, CourseOutlineV11, TeachingScopeV11, TeachingSessionV11 } from './types/v11'
 import type { V11HostSnapshot, createTeachingHostV11 } from './data/teachingHostV11'
 import type { V11Receipt } from './data/storageV11'
 import { teachingCandidates } from './data/teachingRelationsV10'
@@ -25,6 +25,7 @@ export interface TeachingShellV11 {
 }
 export const teachingStatusLabel = { unknown: '尚未設定', 'not-started': '未開始',
   'in-progress': '進行中', completed: '已完成' }
+export const teachingOutlineNameV11 = (outline: Pick<CourseOutlineV11, 'name'>) => outline.name ?? '未命名課程計畫'
 export function teachingTodayV11() {
   const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Taipei', year: 'numeric',
     month: '2-digit', day: '2-digit' }).formatToParts(new Date())
@@ -51,6 +52,7 @@ export function teachingRecordUnitsV11(data: AppDataV11, session: Pick<TeachingS
 }
 export function teachingErrorV11(error: unknown) {
   const code = error instanceof Error ? error.message : 'unknown'
+  if (code === 'outline-name-required') return '請填寫課程計畫名稱。'
   if (/stale|diverged|source-changed/.test(code)) return '資料或課堂來源已在其他分頁變更。輸入已保留，請先檢查最新資料，重新開啟後再操作。'
   if (/receipt|readback|active-failure|document-failure|preparing-failure/.test(code)) return '無法確認寫入結果。輸入已保留；請先檢查最新紀錄與儲存證據，勿重複送出。'
   if (/backup/.test(code)) return '保護備份失敗，已停止寫入並保留輸入。'

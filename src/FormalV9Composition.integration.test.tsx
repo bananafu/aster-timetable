@@ -790,8 +790,9 @@ describe('formal V9 management composition', () => {
     expect(stored().schools[0]).toMatchObject({ projectId: 'blank', name: '正式高中' })
     expect(unit).toMatchObject({ projectId: 'blank', schoolId: stored().schools[0].id,
       name: '高中部', startDate: '2027-08-01', endDate: '2028-01-31' })
-    expect((screen.getByRole('button', { name: '刪除' }) as HTMLButtonElement).disabled).toBe(true)
-    expect((screen.getByRole('button', { name: '刪除學制' }) as HTMLButtonElement).disabled).toBe(true)
+    // Canonical bytes precede Host receipt publication; wait for the confirmed UI row.
+    expect((await screen.findByRole('button', { name: '刪除' }) as HTMLButtonElement).disabled).toBe(true)
+    expect((await screen.findByRole('button', { name: '刪除學制' }) as HTMLButtonElement).disabled).toBe(true)
     expect(useAppDataV4).not.toHaveBeenCalled()
   })
 

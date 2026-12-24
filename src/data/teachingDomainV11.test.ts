@@ -18,7 +18,7 @@ function outlined(duration = 50, count = 2) {
     }) }) }
   const base = migrateV10ToV11Candidate(source)
   const refs = Array.from({ length: count }, (_, i) => ({ assignmentId: uid(313), unitId: uid(301 + i) }))
-  const outline = createOutlineV11(base, { id: uid(311), revisionId: uid(310),
+  const outline = createOutlineV11(base, { name: 'Test plan', id: uid(311), revisionId: uid(310),
     projectId: scope.projectId, timetableId: scope.timetableId, subjectId: scope.subjectId,
     chapters: [{ id: uid(312), name: 'Chapter', note: '', plannedLessons: 12, order: 0,
       units: refs.map((ref, i) => ({ id: ref.unitId, name: `Unit ${i}`, note: '',
@@ -269,7 +269,7 @@ describe('V11 teaching Domain', () => {
     expect(published.outlineRevisions[0]).toEqual(oldRevision)
     expect(published.classOutlineAssignments[0].revisionId).toBe(uid(310))
     let n = 900
-    const copied = copyOutlineV11(published, { sourceOutlineId: uid(311), outlineId: uid(315),
+    const copied = copyOutlineV11(published, { name: 'Test plan', sourceOutlineId: uid(311), outlineId: uid(315),
       revisionId: uid(316), at: '2026-10-20T03:00:00.000Z', idForNode: () => uid(++n) })
     expect(copied.unitProgressStates).toEqual(progressed.unitProgressStates)
     expect(copied.classOutlineAssignments).toHaveLength(1)

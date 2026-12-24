@@ -47,13 +47,13 @@ describe('V11 isolated Host and presentation ports', () => {
     const source = snapshot.data
     const scope = { projectId: source.activeProjectId!, timetableId: 'teacher-a',
       teachingUnitId: source.teachingUnits[0].id, classId: 'class-a', subjectId: 'subject-a' }
-    const receipt = await host.createOutline(snapshot, { id: uid(401), revisionId: uid(402),
+    const receipt = await host.createOutline(snapshot, { name: 'Test plan', id: uid(401), revisionId: uid(402),
       projectId: scope.projectId, timetableId: scope.timetableId, subjectId: scope.subjectId,
       chapters: [{ id: uid(403), name: 'Geometry', note: '', order: 0,
         units: [{ id: uid(404), name: 'Triangles', note: '', order: 0 }] }], at })
     expect(receipt.revision).toBe(snapshot.expected.revision + 1)
     expect((await checkV11Evidence(store)).status).toBe('active')
-    await expect(host.createOutline(snapshot, { id: uid(405), revisionId: uid(406),
+    await expect(host.createOutline(snapshot, { name: 'Test plan', id: uid(405), revisionId: uid(406),
       projectId: scope.projectId, timetableId: scope.timetableId, subjectId: scope.subjectId,
       chapters: [], at })).rejects.toMatchObject({ code: 'stale-or-diverged' })
     const current = await host.read()

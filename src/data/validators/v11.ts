@@ -120,7 +120,8 @@ export function isCompatibleAppDataV11(value: unknown): value is AppDataV11 {
       ...data.migrationWarnings].map((x) => x.id))
     data.recurringLessons.forEach((x) => ids.add(x.seriesId))
     for (const outline of data.courseOutlines) {
-      if (!record(outline) || !shape(outline, ['id', 'projectId', 'timetableId', 'subjectId', 'currentRevisionId', 'createdAt'])
+      if (!record(outline) || !shape(outline, ['id', 'name', 'projectId', 'timetableId', 'subjectId', 'currentRevisionId', 'createdAt'])
+        || 'name' in outline && !named(outline.name)
         || !uuid(outline.id) || ids.has(outline.id) || !iso(outline.createdAt)
         || !data.subjects.some((x) => x.id === outline.subjectId && x.projectId === outline.projectId
           && x.timetableId === outline.timetableId)) return false
@@ -318,7 +319,8 @@ export function isSafeAppDataV11Update(current: AppDataV11, next: AppDataV11): b
   const oldOutline = new Map(current.courseOutlines.map((x) => [x.id, x]))
   if (next.courseOutlines.some((x) => {
     const old = oldOutline.get(x.id)
-    return old && (!exact([old.id, old.projectId, old.timetableId, old.subjectId, old.createdAt],
+    return old && (old.name !== undefined && x.name === undefined
+      || !exact([old.id, old.projectId, old.timetableId, old.subjectId, old.createdAt],
       [x.id, x.projectId, x.timetableId, x.subjectId, x.createdAt])
       || old.currentRevisionId !== x.currentRevisionId
         && current.outlineRevisions.some((r) => r.id === x.currentRevisionId))

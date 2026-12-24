@@ -8,6 +8,8 @@
     "build": "tsc -b && vite build",
     "lint": "eslint .",
     "test": "vitest run",
+    "test:serial": "vitest run",
+    "test:stress": "vitest run",
     "test:browser": "playwright test",
     "preview": "vite preview"
   },

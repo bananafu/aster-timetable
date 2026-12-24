@@ -27,6 +27,7 @@ export default defineConfig({
     use: { ...devices['Desktop Chrome'], browserName: 'chromium' },
   }],
   webServer: {
+    env: { TOKI_BROWSER_REGRESSION: '1' },
     command: `npm run dev -- --host 127.0.0.1 --port ${browserSmokePort} --strictPort`,
     url: `http://127.0.0.1:${browserSmokePort}/aster-timetable/`,
     reuseExistingServer: false,

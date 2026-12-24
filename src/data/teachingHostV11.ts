@@ -10,7 +10,7 @@ import { checkV11Evidence, persistAppDataV11, type V11Expected, type V11Receipt,
   V11PersistenceError, prepareV11Replacement, importAppDataV11 } from './storageV11'
 import { assignOutlineV11, copyOutlineV11, correctTeachingTimeV11, createOutlineV11,
   createTeachingSessionV11, editTeachingSessionV11, permanentlyDeleteTeachingSessionV11,
-  publishOutlineRevisionV11, relinkTeachingSessionV11, relinkTeachingGroupV11, setManualAllocationV11,
+  publishOutlineRevisionV11, renameOutlineV11, relinkTeachingSessionV11, relinkTeachingGroupV11, setManualAllocationV11,
   setTeachingSessionStatusV11, setUnitProgressV11 } from './teachingDomainV11'
 
 type Store = Pick<Storage, 'getItem' | 'setItem' | 'removeItem' | 'key' | 'length'>
@@ -66,6 +66,16 @@ export function createTeachingHostV11(storage: Store) {
       }, snapshot.expected, 'delete-event'),
     createOutline: (snapshot: V11HostSnapshot, input: First<typeof createOutlineV11>) =>
       apply(snapshot, (data) => createOutlineV11(data, input)),
+    renameOutline: (snapshot: V11HostSnapshot, input: First<typeof renameOutlineV11>) =>
+      apply(snapshot, (data) => renameOutlineV11(data, input)),
+    // A name and content edit share one backup, CAS and receipt.
+    saveOutline: (snapshot: V11HostSnapshot, input: First<typeof renameOutlineV11> & {
+      revision?: First<typeof publishOutlineRevisionV11>
+    }) => apply(snapshot, (data) => {
+      const named = renameOutlineV11(data, input)
+      if (input.revision && input.revision.outlineId !== input.outlineId) throw new Error('invalid-outline-scope')
+      return input.revision ? publishOutlineRevisionV11(named, input.revision) : named
+    }),
     publishOutline: (snapshot: V11HostSnapshot, input: First<typeof publishOutlineRevisionV11>) =>
       apply(snapshot, (data) => publishOutlineRevisionV11(data, input)),
     copyOutline: (snapshot: V11HostSnapshot, input: First<typeof copyOutlineV11>) =>

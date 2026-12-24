@@ -25,15 +25,16 @@ export const test = base.extend<FormalV9BrowserFixtures>({
   formalPage: async ({ browser }, provide, testInfo) => {
     const startedAt = performance.now()
     const context = await browser.newContext()
-    await context.route(/^https:\/\/fonts\.(?:googleapis|gstatic)\.com\//,
-      (route) => route.abort('blockedbyclient'))
-    const page = await context.newPage()
-    testInfo.annotations.push({
-      type: 'formal-page-fixture-ms',
-      description: String(Math.round(performance.now() - startedAt)),
-    })
-    await provide(page)
-    await context.close()
+    try {
+      const page = await context.newPage()
+      testInfo.annotations.push({
+        type: 'formal-page-fixture-ms',
+        description: String(Math.round(performance.now() - startedAt)),
+      })
+      await provide(page)
+    } finally {
+      await context.close()
+    }
   },
 })
 

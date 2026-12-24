@@ -16,12 +16,13 @@ export function groupPendingChaptersV11(chapters: OutlineChapterV11[], pending: 
 
 export interface OutlinePlanningPayloadV11 {
   kind: 'outline-planning'; selected: string | null; chapters: OutlineChapterV11[]
-  pending: OutlineUnitV11[]; batch: string
+  pending: OutlineUnitV11[]; batch: string; name?: string
 }
 export function parseOutlinePlanningPayloadV11(value: unknown): OutlinePlanningPayloadV11 | null {
   if (!value || typeof value !== 'object') return null
   const p = value as OutlinePlanningPayloadV11
   if (p.kind !== 'outline-planning' || p.selected !== null && typeof p.selected !== 'string'
+    || p.name !== undefined && typeof p.name !== 'string'
     || typeof p.batch !== 'string' || !Array.isArray(p.chapters) || !Array.isArray(p.pending)) return null
   const ids = new Set<string>()
   const node = (n: OutlineUnitV11) => {

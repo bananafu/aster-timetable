@@ -1,6 +1,7 @@
 import { expect, test } from './fixtures/formalV9'
+import { browserAcceptanceArtifacts } from './fixtures/artifacts'
 
-const artifact = 'artifacts/r5-d-5c-r4-ui'
+const artifact = browserAcceptanceArtifacts('r5-d-5c-r4-ui')
 
 test('course plan modal shows one desktop editing context and opens batch tools on demand', async ({ formalPage: page }) => {
   await page.setViewportSize({ width: 1440, height: 950 })
@@ -12,9 +13,9 @@ test('course plan modal shows one desktop editing context and opens batch tools 
   await expect(modal.locator('.outline-tool-panel')).toHaveCount(0)
   await page.screenshot({ path: `${artifact}/after-plan-list.png` })
 
-  await modal.locator('.teaching-outline-list').getByRole('button', { name: '閱讀與表達', exact: true }).click()
+  await modal.locator('.teaching-outline-list').getByRole('button', { name: '未命名課程計畫', exact: true }).click()
   await expect(modal.getByRole('heading', { name: '計畫設定', exact: true })).toBeVisible()
-  await expect(modal.getByLabel('計畫名稱', { exact: true })).toHaveCount(0)
+  await expect(modal.getByLabel('計畫名稱', { exact: true })).toBeVisible()
   await expect(modal.getByLabel('章節名稱', { exact: true })).toHaveCount(0)
   await page.screenshot({ path: `${artifact}/after-plan-settings.png` })
 
@@ -28,7 +29,7 @@ test('course plan modal shows one desktop editing context and opens batch tools 
   await expect(modal.getByLabel('單元名稱', { exact: true })).toHaveCount(0)
   await page.screenshot({ path: `${artifact}/after-section-editor.png` })
 
-  await modal.locator('.teaching-outline-list').getByRole('button', { name: '閱讀與表達', exact: true }).click()
+  await modal.locator('.teaching-outline-list').getByRole('button', { name: '未命名課程計畫', exact: true }).click()
   await modal.getByRole('button', { name: '批次新增單元', exact: true }).click()
   await modal.getByLabel('批次單元名稱（每行一個）', { exact: true }).fill('新的單元甲\n新的單元乙')
   await expect(modal.locator('.outline-tool-panel')).toHaveCount(1)
@@ -56,12 +57,12 @@ test('course plan modal uses full screen steps on phone', async ({ formalPage: p
   await expect(modal.locator('.teaching-outline-list')).toBeVisible()
   await expect(modal.locator('.teaching-outline-editor')).toBeHidden()
   await page.screenshot({ path: `${artifact}/after-phone-list.png` })
-  await modal.locator('.teaching-outline-list').getByRole('button', { name: '閱讀與表達', exact: true }).click()
+  await modal.locator('.teaching-outline-list').getByRole('button', { name: '未命名課程計畫', exact: true }).click()
   await expect(modal.locator('.teaching-outline-list')).toBeHidden()
   await expect(modal.getByRole('heading', { name: '計畫設定', exact: true })).toBeVisible()
-  await modal.getByRole('button', { name: '返回清單', exact: true }).click()
+  await modal.getByRole('button', { name: '返回課程計畫清單', exact: true }).click()
   await expect(modal.locator('.teaching-outline-list')).toBeVisible()
-  await modal.locator('.teaching-outline-list').getByRole('button', { name: '閱讀與表達', exact: true }).click()
+  await modal.locator('.teaching-outline-list').getByRole('button', { name: '未命名課程計畫', exact: true }).click()
   await modal.locator('.outline-node-list').getByRole('button', { name: '閱讀與表達', exact: true }).click()
   await modal.locator('.outline-node-list').getByRole('button', { name: '閱讀理解', exact: true }).click()
   await expect(modal.getByLabel('章節名稱', { exact: true })).toBeVisible()
@@ -76,6 +77,7 @@ test('new plan shows its unsaved unit and chapter in the same tree before a prot
   await page.getByRole('button', { name: '學期課程計畫', exact: true }).click()
   const modal = page.getByRole('dialog', { name: '學期課程計畫', exact: true })
   await modal.getByRole('button', { name: '建立課程計畫', exact: true }).click()
+  await modal.getByLabel('計畫名稱', { exact: true }).fill('測試計畫 1')
   await modal.getByRole('button', { name: '新增單元', exact: true }).click()
   await modal.getByLabel('單元名稱', { exact: true }).fill('新單元')
   await modal.getByRole('button', { name: '新增章節', exact: true }).click()

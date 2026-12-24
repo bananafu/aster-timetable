@@ -1,3 +1,4 @@
+import { teachingOutlineNameV11 } from '../teachingUIV11'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { TimetableSwitcher } from './TimetableControls'
 import { PreviewProjectSwitcher } from './PreviewProjectSwitcher'
@@ -333,7 +334,7 @@ export function TeachingWorkspaceV11({ snapshot, store, projectId, timetableId, 
         <div className="teaching-actions"><label>查閱方向<select aria-label="查閱方向" value={lookupDirection} onChange={(e) => { setLookupDirection(e.target.value as 'class' | 'unit'); setLookupNode('') }}><option value="class">依班級比較</option><option value="unit">依單元／章節查閱各班</option></select></label>
           <span>科目：{selected?.subject.name}</span>
           {lookupDirection === 'unit' && <><label>可比較的大綱<select aria-label="可比較的大綱" value={chosenOutline?.id ?? ''} onChange={(e) => { setLookupOutline(e.target.value); setLookupNode('') }}>
-            {outlineOptions.map((o) => <option key={o.id} value={o.id}>{data.outlineRevisions.find((r) => r.id === o.currentRevisionId)?.chapters.map((c) => c.name).join('、') || '空白課程大綱'}</option>)}</select></label>
+            {outlineOptions.map((o) => <option key={o.id} value={o.id}>{teachingOutlineNameV11(o)}</option>)}</select></label>
             <label>單元或章節<select aria-label="單元或章節" value={lookupNode} onChange={(e) => setLookupNode(e.target.value)}><option value="">全部授課章節</option>
               {lookupChapters.map((c) => <optgroup key={c.id} label={c.name}><option value={`chapter:${c.id}`}>單元：{c.name}</option>{c.units.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}</optgroup>)}</select></label></>}
         </div>

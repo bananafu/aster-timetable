@@ -377,7 +377,15 @@ async function hasPreMutationBackupEvidence(storage: Pick<Storage, 'getItem'>,
     && record.digest === evidence.digest && record.rawDocument === evidence.rawDocument
 }
 
-type V9ExpectedSnapshot = { raw: string; metadataRaw: string; revision: number }
+type V9ExpectedSnapshot = { raw: string; metadataRaw: string; revision: number;
+  /** Ephemeral Host ownership; can veto a write, never replace persistence evidence. */
+  isCurrent?: () => boolean }
+
+function assertSnapshotOwner(expected: V9ExpectedSnapshot): void {
+  if (expected.isCurrent !== undefined && expected.isCurrent() !== true) {
+    throw new V9PersistenceError('stale-snapshot')
+  }
+}
 
 function matchesExpectedDocument(document: AppDataV9, raw: string): boolean {
   try { return JSON.stringify(parseAppDataV9Raw(raw)) === JSON.stringify(document) }
@@ -418,6 +426,7 @@ async function persistConfirmedV9Raw(storage: Pick<Storage, 'getItem' | 'setItem
   highRiskOperation?: V9BackupOperation): Promise<V9PersistenceReceipt> {
   try {
     return await withV8StorageLock(async () => {
+      assertSnapshotOwner(expected)
       if (!(await checkV9WriteEvidence(storage, expected.raw, expected.metadataRaw))) {
         throw new V9PersistenceError('activation-conflict')
       }
@@ -433,6 +442,7 @@ async function persistConfirmedV9Raw(storage: Pick<Storage, 'getItem' | 'setItem
       }
       // Every write needs a verified old revision for a crash between the two storage keys.
       // Ordinary writes discard their temporary backup once the new revision is confirmed.
+      assertSnapshotOwner(expected)
       if (!isAutoBackupStorage(storage)) throw new V9PersistenceError('backup-failure')
       const mutationAttemptId = crypto.randomUUID()
       let preMutationBackup: V9PreMutationBackupEvidence
@@ -476,6 +486,13 @@ async function persistConfirmedV9Raw(storage: Pick<Storage, 'getItem' | 'setItem
       catch { /* Treat an unreadable backup as failed evidence. */ }
       if (!backupConfirmed) {
         throw new V9PersistenceError('backup-readback-failure')
+      }
+      // The last asynchronous evidence check may outlive the Host. Recheck ownership
+      // and exact bytes before the synchronous document/metadata commit begins.
+      assertSnapshotOwner(expected)
+      if (storage.getItem(APP_DATA_V9_KEY) !== expected.raw
+        || storage.getItem(V9_ACTIVATION_KEY) !== expected.metadataRaw) {
+        throw new V9PersistenceError('stale-snapshot')
       }
       const updatedRaw = JSON.stringify(updated)
       const receipt: V9PersistenceReceipt = { raw, revision: updated.documentRevision,

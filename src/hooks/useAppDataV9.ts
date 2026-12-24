@@ -57,7 +57,17 @@ export function useAppDataV9(): V9Host {
   const writableRef = useRef(false)
   const pendingRef = useRef(false)
   const generationRef = useRef(0)
+  const mountedRef = useRef(false)
   const usedEventDeletionsRef = useRef(new WeakSet<object>())
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      generationRef.current += 1
+      writableRef.current = false
+    }
+  }, [])
 
   const revoke = useCallback((code: string, next: V9HostStatus = 'conflict') => {
     generationRef.current += 1
@@ -72,11 +82,12 @@ export function useAppDataV9(): V9Host {
     const generation = generationRef.current
     const hasLock = typeof navigator !== 'undefined' && !!navigator.locks?.request
     if (!hasLock) { revoke('web-locks-unavailable', 'lock-unavailable'); return false }
-    if (rawRef.current === null || metadataRawRef.current === null
-      || !(await checkV9WriteEvidence(localStorage, rawRef.current, metadataRawRef.current))) {
+    const valid = rawRef.current !== null && metadataRawRef.current !== null
+      && await checkV9WriteEvidence(localStorage, rawRef.current, metadataRawRef.current)
+    if (!mountedRef.current || generationRef.current !== generation) return false
+    if (!valid) {
       revoke('activation-or-source-conflict'); return false
     }
-    if (generationRef.current !== generation) return false
     writableRef.current = true
     setWritable(true)
     setStatus('active')
@@ -103,7 +114,7 @@ export function useAppDataV9(): V9Host {
   }, [revoke])
 
   const commit = useCallback(async (write: (current: AppDataV9, expected: {
-    raw: string; metadataRaw: string; revision: number }) => Promise<V9PersistenceReceipt>,
+    raw: string; metadataRaw: string; revision: number; isCurrent: () => boolean }) => Promise<V9PersistenceReceipt>,
     before: (current: AppDataV9) => void) => {
     const current = documentRef.current
     const expectedRaw = rawRef.current
@@ -116,8 +127,9 @@ export function useAppDataV9(): V9Host {
     setPending(true)
     const generation = generationRef.current
     try {
-      const confirmed = await write(current,
-        { raw: expectedRaw, metadataRaw: expectedMetadataRaw, revision: revisionRef.current })
+      const expected = { raw: expectedRaw, metadataRaw: expectedMetadataRaw, revision: revisionRef.current,
+        isCurrent: () => mountedRef.current && writableRef.current && generationRef.current === generation }
+      const confirmed = await write(current, expected)
       if (generationRef.current !== generation) {
         revoke('external-storage-change')
         throw new Error('external-storage-change')
@@ -166,10 +178,12 @@ export function useAppDataV9(): V9Host {
     }), [commit])
 
   const adoptExternal = useCallback(async () => {
-    if (pendingRef.current) return false
+    if (!mountedRef.current || pendingRef.current) return false
+    const generation = generationRef.current
     const loaded = loadAppDataV9(localStorage)
     if (loaded.status !== 'active' || !loaded.rawDocument || !loaded.rawMetadata || !loaded.document
       || !(await checkV9WriteEvidence(localStorage, loaded.rawDocument, loaded.rawMetadata))) return false
+    if (generationRef.current !== generation) return false
     generationRef.current += 1
     rawRef.current = loaded.rawDocument
     metadataRawRef.current = loaded.rawMetadata
@@ -180,8 +194,7 @@ export function useAppDataV9(): V9Host {
     setReceipt(null)
     setStatus('active')
     setErrorCode(null)
-    void verify()
-    return true
+    return verify()
   }, [verify])
 
   const createConfirmedExportSnapshot = useCallback(async () => {
@@ -218,7 +231,8 @@ export function useAppDataV9(): V9Host {
     try {
       const confirmed = await replaceAppDataV9FromValidatedImport(localStorage, current,
         input.raw, input.digest, { raw: expectedRaw, metadataRaw: expectedMetadataRaw,
-          revision: revisionRef.current })
+          revision: revisionRef.current,
+          isCurrent: () => mountedRef.current && writableRef.current && generationRef.current === generation })
       if (generationRef.current !== generation) throw new Error('external-storage-change')
       const expectedMetadata = JSON.parse(expectedMetadataRaw) as { attemptId: string;
         currentDigest: `sha256:${string}` }

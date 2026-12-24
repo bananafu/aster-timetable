@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { V8PreviewApp } from '../V8PreviewApp'
 import { bootstrapEmptyV8 } from '../data/bootstrapV8'
@@ -16,6 +16,7 @@ import { asV8ValidationProjection } from '../data/validators/v9'
 import { createTeacherTimetableV8 } from '../data/timetablesV8'
 import { createSubject } from '../data/subjectsV8'
 import type { AppDataV9 } from '../types/v9'
+import * as v9HostModule from '../hooks/useAppDataV9'
 
 beforeEach(() => {
   localStorage.clear()
@@ -25,7 +26,7 @@ beforeEach(() => {
 })
 afterEach(() => { cleanup(); localStorage.clear(); vi.restoreAllMocks() })
 
-async function confirmedV9Write(label: string, previousRevision: number) {
+async function confirmedV9Write(label: string | null, previousRevision: number) {
   let persisted: AppDataV9 | null = null
   await waitFor(async () => {
     const raw = localStorage.getItem(APP_DATA_V9_KEY)
@@ -34,7 +35,9 @@ async function confirmedV9Write(label: string, previousRevision: number) {
     expect(metadataRaw).not.toBeNull()
     expect(JSON.parse(metadataRaw!).documentRevision).toBe(previousRevision + 1)
     expect(await checkV9WriteEvidence(localStorage, raw!, metadataRaw!)).toBe(true)
-    expect(screen.getByText(`${label}，資料已保存。`)).toBeTruthy()
+    if (label) expect(screen.getByText(`${label}，資料已保存。`)).toBeTruthy()
+    // Stored bytes precede Host receipt/state publication and must not unlock the next action.
+    expect(screen.getByText('可寫入', { exact: true })).toBeTruthy()
     persisted = JSON.parse(raw!) as AppDataV9
   }, { timeout: 3000 })
   return persisted!
@@ -265,6 +268,15 @@ describe('V8 Preview teacher-owned Subject library', () => {
   })
 
   it('revokes write eligibility on activation and old-V8 storage events without overwriting either source', async () => {
+    const useHost = v9HostModule.useAppDataV9
+    let adoption: Promise<boolean> | undefined
+    vi.spyOn(v9HostModule, 'useAppDataV9').mockImplementation(function useObservedHost() {
+      const host = useHost()
+      return { ...host, adoptExternal: () => {
+        adoption = host.adoptExternal()
+        return adoption
+      } }
+    })
     const { sourceRaw } = await activated()
     render(<V8PreviewApp onReturn={vi.fn()} />)
     fireEvent.click(screen.getByRole('button', { name: '科目與班級' }))
@@ -278,7 +290,13 @@ describe('V8 Preview teacher-owned Subject library', () => {
     await waitFor(() => expect((screen.getByRole('button', { name: '儲存科目' }) as HTMLButtonElement).disabled).toBe(true))
     expect((screen.getByRole('button', { name: '加入預設科目 數學' }) as HTMLButtonElement).disabled).toBe(true)
     expect(localStorage.getItem(APP_DATA_V9_KEY)).toBe(originalV9)
-    fireEvent.click(screen.getByRole('button', { name: '檢查並採用外部版本' }))
+    // The UI intentionally starts recovery without returning its Promise to fireEvent.
+    // Await the real Host operation; do not treat waitFor's polling deadline as completion.
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '檢查並採用外部版本' }))
+      expect(adoption).toBeDefined()
+      expect(await adoption).toBe(true)
+    })
     await waitFor(() => expect((screen.getByRole('button', { name: '儲存科目' }) as HTMLButtonElement).disabled).toBe(false))
     expect(await checkV9WriteEvidence(localStorage, originalV9!, activation)).toBe(true)
     localStorage.setItem(APP_DATA_V8_KEY, '{old-tab-write}')
@@ -520,8 +538,10 @@ describe('V8 Preview teacher-owned Subject library', () => {
     await waitFor(() => expect((screen.getByRole('button', { name: '儲存教師課表' }) as HTMLButtonElement).disabled).toBe(false))
     fireEvent.change(screen.getByLabelText('課表名稱'), { target: { value: '乙課表' } })
     fireEvent.change(screen.getByLabelText('教師名稱'), { target: { value: '乙' } })
+    const revision = v9Revision()
     fireEvent.click(screen.getByRole('button', { name: '儲存教師課表' }))
     await waitFor(() => expect(JSON.parse(localStorage.getItem(APP_DATA_V9_KEY)!).timetables).toHaveLength(2))
+    await confirmedV9Write(null, revision)
     const teacherB = JSON.parse(localStorage.getItem(APP_DATA_V9_KEY)!).timetables[1].id
     fireEvent.click(screen.getByRole('button', { name: '科目與班級' }))
     fireEvent.click(screen.getByRole('button', { name: '管理科目' }))
@@ -571,12 +591,15 @@ describe('V8 Preview teacher-owned Subject library', () => {
     fireEvent.click(screen.getByRole('button', { name: '管理教學設定' }))
     fireEvent.click(screen.getByRole('button', { name: '編輯學校' }))
     fireEvent.change(screen.getByLabelText('學校名稱'), { target: { value: '新學校' } })
+    let revision = v9Revision()
     fireEvent.click(screen.getByRole('button', { name: '儲存學校' }))
     await waitFor(() => expect(JSON.parse(localStorage.getItem(APP_DATA_V9_KEY)!).schools[0].name).toBe('新學校'))
+    await confirmedV9Write(null, revision++)
     fireEvent.click(screen.getByRole('button', { name: '編輯任教單位' }))
     fireEvent.change(screen.getAllByLabelText('開始時間')[0], { target: { value: '08:15' } })
     fireEvent.click(screen.getByRole('button', { name: '儲存任教單位' }))
     await waitFor(() => expect(JSON.parse(localStorage.getItem(APP_DATA_V9_KEY)!).teachingUnits[0].periods[0].startTime).toBe('08:15'))
+    await confirmedV9Write(null, revision++)
     fireEvent.click(screen.getByRole('button', { name: '關閉對話框' }))
     fireEvent.click(screen.getByRole('button', { name: '科目與班級' }))
     fireEvent.click(screen.getByRole('button', { name: '管理班級' }))
@@ -585,12 +608,15 @@ describe('V8 Preview teacher-owned Subject library', () => {
     fireEvent.change(screen.getByLabelText('班號'), { target: { value: '2' } })
     fireEvent.click(screen.getByRole('button', { name: '儲存班級' }))
     await waitFor(() => expect(JSON.parse(localStorage.getItem(APP_DATA_V9_KEY)!).classes[0].name).toBe('102'))
+    await confirmedV9Write(null, revision++)
     fireEvent.click(screen.getByRole('button', { name: '編輯' }))
     fireEvent.change(screen.getByLabelText('班號'), { target: { value: '3' } })
     fireEvent.click(screen.getByRole('button', { name: '儲存班級' }))
     await waitFor(() => expect(JSON.parse(localStorage.getItem(APP_DATA_V9_KEY)!).classes[0].name).toBe('103'))
+    await confirmedV9Write(null, revision++)
     fireEvent.click(screen.getByRole('button', { name: '刪除' }))
     await waitFor(() => expect(JSON.parse(localStorage.getItem(APP_DATA_V9_KEY)!).classes).toHaveLength(0))
+    await confirmedV9Write(null, revision)
     expect(localStorage.getItem(APP_DATA_V8_KEY)).toBe(sourceRaw)
     view.unmount()
     render(<V8PreviewApp onReturn={vi.fn()} />)
@@ -679,7 +705,8 @@ describe('V8 Preview teacher-owned Subject library', () => {
     fireEvent.click(screen.getByRole('button', { name: '重新啟用' }))
     await waitFor(() => expect(JSON.parse(localStorage.getItem(APP_DATA_V9_KEY)!).projects[0].archivedAt).toBeUndefined())
     fireEvent.change(screen.getByLabelText('選擇刪除專案'), { target: { value: blankId } })
-    expect((screen.getByRole('button', { name: '永久刪除空白專案' }) as HTMLButtonElement).disabled).toBe(false)
+    // Canonical bytes can precede Host receipt publication and the pending/busy UI reset.
+    await waitFor(() => expect((screen.getByRole('button', { name: '永久刪除空白專案' }) as HTMLButtonElement).disabled).toBe(false))
     fireEvent.click(screen.getByRole('button', { name: '永久刪除空白專案' }))
     await screen.findByText(/不能級聯刪除/)
     const after = JSON.parse(localStorage.getItem(APP_DATA_V9_KEY)!)

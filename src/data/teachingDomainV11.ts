@@ -88,18 +88,31 @@ function validScope(data: AppDataV11, scope: TeachingScopeV11) {
 /** A published revision is immutable; creating a new one updates only the outline pointer. */
 export function createOutlineV11(data: AppDataV11, input: {
   id: string; revisionId: string; projectId: string; timetableId: string; subjectId: string
-  chapters: OutlineChapterV11[]; at: string
+  name: string; chapters: OutlineChapterV11[]; at: string
 }): AppDataV11 {
   subjectOwner(data, input.projectId, input.timetableId, input.subjectId)
+  if (typeof input.name !== 'string' || !input.name.trim()) fail('outline-name-required')
   stamp(input.at); newId(data, input.id); newId(data, input.revisionId)
   if (input.id === input.revisionId) fail('duplicate-or-invalid-id')
-  const outline: CourseOutlineV11 = { id: input.id, projectId: input.projectId,
+  const outline: CourseOutlineV11 = { id: input.id, name: input.name.trim(), projectId: input.projectId,
     timetableId: input.timetableId, subjectId: input.subjectId,
     currentRevisionId: input.revisionId, createdAt: input.at }
   const revision: OutlineRevisionV11 = { id: input.revisionId, outlineId: input.id,
     createdAt: input.at, chapters: structuredClone(input.chapters) }
   return durable({ ...data, courseOutlines: [...data.courseOutlines, outline],
     outlineRevisions: [...data.outlineRevisions, revision] })
+}
+
+/** Name belongs to the stable plan, not its immutable teaching content revisions. */
+export function renameOutlineV11(data: AppDataV11, input: {
+  outlineId: string; name: string; expectedRaw: string; confirmed: true
+}): AppDataV11 {
+  const outline = data.courseOutlines.find((x) => x.id === input.outlineId)
+  if (!outline || JSON.stringify(outline) !== input.expectedRaw || input.confirmed !== true) fail('stale-outline')
+  writable(data, outline.projectId)
+  if (typeof input.name !== 'string' || !input.name.trim()) fail('outline-name-required')
+  return durable({ ...data, courseOutlines: data.courseOutlines.map((x) => x.id === outline.id
+    ? { ...x, name: input.name.trim() } : x) })
 }
 
 export function publishOutlineRevisionV11(data: AppDataV11, input: {
@@ -119,7 +132,7 @@ export function publishOutlineRevisionV11(data: AppDataV11, input: {
 
 /** Copy supplies fresh IDs for all nodes; no class state, assignment or session is copied. */
 export function copyOutlineV11(data: AppDataV11, input: {
-  sourceOutlineId: string; outlineId: string; revisionId: string; at: string
+  sourceOutlineId: string; outlineId: string; revisionId: string; at: string; name: string
   idForNode: (oldId: string) => string
 }): AppDataV11 {
   const source = data.courseOutlines.find((x) => x.id === input.sourceOutlineId)
@@ -127,7 +140,7 @@ export function copyOutlineV11(data: AppDataV11, input: {
   if (!source || !revision) fail('missing-outline')
   const chapters = revision.chapters.map((c) => ({ ...c, id: input.idForNode(c.id),
     units: c.units.map((u) => ({ ...u, id: input.idForNode(u.id) })) }))
-  return createOutlineV11(data, { id: input.outlineId, revisionId: input.revisionId,
+  return createOutlineV11(data, { id: input.outlineId, revisionId: input.revisionId, name: input.name,
     projectId: source.projectId, timetableId: source.timetableId, subjectId: source.subjectId,
     chapters, at: input.at })
 }

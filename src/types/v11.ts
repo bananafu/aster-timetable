@@ -10,6 +10,8 @@ export interface TeachingScopeV11 {
 
 export interface CourseOutlineV11 {
   id: string
+  /** Mutable plan metadata; absent only for legacy unnamed plans. */
+  name?: string
   projectId: string
   timetableId: string
   subjectId: string

@@ -1,18 +1,15 @@
-import { chromium, firefox, webkit } from '@playwright/test'
 import { createFormalV9BrowserFixture, expect, initializeFormalV9ThroughProductionEntry,
-  readFormalV9Evidence, reloadFormalV9, test } from './fixtures/formalV9'
+  readFormalV9Evidence, reloadFormalV9 } from './fixtures/formalV9'
+import { test } from './fixtures/nativeBrowser'
 
-for (const [engine, browserType] of [
-  ['Chromium', chromium], ['Firefox', firefox], ['WebKit', webkit],
+for (const [engine, nativeEngine] of [
+  ['Chromium', 'chromium'], ['Firefox', 'firefox'], ['WebKit', 'webkit'],
 ] as const) {
+  test.describe(() => {
+  test.use({ nativeEngine })
   test(`${engine} Event hour/minute choices preserve exact V9 times and legacy values`,
-    async ({ baseURL }) => {
-      const browser = await browserType.launch()
-      const context = await browser.newContext()
-      await context.route(/^https:\/\/fonts\.(?:googleapis|gstatic)\.com\//,
-        (route) => route.abort('blockedbyclient'))
-      const page = await context.newPage()
-      try {
+    async ({ baseURL, nativePage: page }) => {
+        expect(page.context().browser()?.browserType().name()).toBe(nativeEngine)
         await page.goto(new URL('?runtime=formal', baseURL!).toString(), { waitUntil: 'domcontentloaded' })
         expect(await page.evaluate(() => localStorage.length)).toBe(0)
         await initializeFormalV9ThroughProductionEntry(page)
@@ -107,9 +104,6 @@ for (const [engine, browserType] of [
         await page.keyboard.press('Escape')
         await expect(dialog).toBeHidden()
         await expect(trigger).toBeFocused()
-      } finally {
-        await context.close()
-        await browser.close()
-      }
     })
+  })
 }

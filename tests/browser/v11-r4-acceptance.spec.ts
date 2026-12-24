@@ -1,6 +1,7 @@
 import { expect, test } from './fixtures/formalV9'
+import { browserAcceptanceArtifacts } from './fixtures/artifacts'
 
-const artifact = 'artifacts/r5-d-5c-r4'
+const artifact = browserAcceptanceArtifacts('r5-d-5c-r4')
 
 test('R4 overview reads only, shared event form retains common fields, and school management has one resource entry', async ({ formalPage: page }) => {
   await page.setViewportSize({ width: 1440, height: 950 })
@@ -78,13 +79,14 @@ test('R4 newly created plan stays selected, assigns from term start, and supplie
   await page.getByRole('button', { name: '學期課程計畫', exact: true }).click()
   const plan = page.getByRole('dialog', { name: '學期課程計畫', exact: true })
   await plan.getByRole('button', { name: '建立課程計畫', exact: true }).click()
+  await plan.getByLabel('計畫名稱', { exact: true }).fill('測試計畫 1')
   await plan.getByRole('button', { name: '新增單元', exact: true }).click()
   await plan.getByLabel('單元名稱', { exact: true }).fill('R4 閱讀')
   await plan.getByRole('button', { name: '新增章節', exact: true }).click()
   await plan.getByLabel('章節名稱', { exact: true }).fill('文本分析')
   await plan.getByRole('button', { name: '預覽儲存計畫', exact: true }).click()
   await page.getByRole('dialog', { name: '確認計畫操作', exact: true }).getByRole('button', { name: '確認執行', exact: true }).click()
-  await expect(plan.locator('.teaching-outline-list').getByRole('button', { name: 'R4 閱讀', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  await expect(plan.locator('.teaching-outline-list').getByRole('button', { name: '測試計畫 1', exact: true })).toHaveAttribute('aria-pressed', 'true')
   await expect(plan.getByLabel('配置生效日期', { exact: true })).toHaveValue('2026-03-01')
   await plan.getByLabel('配置生效日期', { exact: true }).scrollIntoViewIfNeeded()
   await page.screenshot({ path: `${artifact}/new-plan-assignment.png` })

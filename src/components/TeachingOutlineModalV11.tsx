@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
+import { ArrowLeft } from 'lucide-react'
 import { Modal } from './Modal'
 import type { OutlineChapterV11, OutlineUnitV11, TeachingScopeV11, TeachingDraftLocalV1 } from '../types/v11'
 import type { V11HostSnapshot } from '../data/teachingHostV11'
 import { V11_ACTIVATION_KEY, type V11Receipt } from '../data/storageV11'
 import { previewOutlineBatchV11 } from '../data/teachingPresentationV11'
 import { previewOutlineAssignmentV11 } from '../data/teachingDomainV11'
-import { teachingErrorV11, teachingScopeV11, type TeachingOperationV11 } from '../teachingUIV11'
+import { teachingErrorV11, teachingOutlineNameV11, teachingScopeV11, type TeachingOperationV11 } from '../teachingUIV11'
 import { fingerprintV7Raw } from '../data/activationV8'
 import { readTeachingDraftV11, saveTeachingDraftV11, teachingDraftKeyV11, clearTeachingDraftAfterReceiptV11 } from '../data/teachingLocalV11'
 import { groupPendingChaptersV11, parseOutlinePlanningPayloadV11, type OutlinePlanningPayloadV11 } from '../data/outlinePlanningV11'
@@ -27,6 +28,8 @@ export function TeachingOutlineModalV11({ snapshot: initialSnapshot, scope, writ
     && o.timetableId === scope.timetableId && o.subjectId === scope.subjectId)
   const [selected, setSelected] = useState<string | null>(null)
   const [chapters, setChapters] = useState<OutlineChapterV11[]>([])
+  const [name, setName] = useState('')
+  const baselineName = useRef('')
   const baseline = useRef('[]')
   const [chapterId, setChapterId] = useState<string | null>(null)
   const [sectionId, setSectionId] = useState<string | null>(null)
@@ -55,7 +58,7 @@ export function TeachingOutlineModalV11({ snapshot: initialSnapshot, scope, writ
   const outline = outlines.find((o) => o.id === selected)
   const chapter = chapters.find((c) => c.id === chapterId)
   const section = chapter?.units.find((u) => u.id === sectionId)
-  const dirty = JSON.stringify(chapters) !== baseline.current || !!batch.trim() || pending.length > 0
+  const dirty = name !== baselineName.current || JSON.stringify(chapters) !== baseline.current || !!batch.trim() || pending.length > 0
   const writable = !readOnly && !data.projects.find((p) => p.id === scope.projectId)?.archivedAt
   useEffect(() => {
     let alive = true
@@ -73,7 +76,7 @@ export function TeachingOutlineModalV11({ snapshot: initialSnapshot, scope, writ
     }).catch((e) => { if (alive) setError(teachingErrorV11(e)) })
     return () => { alive = false }
   }, [initialSnapshot, scope, store, draftId])
-  const saveDraft = async (base = snapshot, payload: OutlinePlanningPayloadV11 = { kind: 'outline-planning', selected, chapters, pending, batch }) => {
+  const saveDraft = async (base = snapshot, payload: OutlinePlanningPayloadV11 = { kind: 'outline-planning', selected, name, chapters, pending, batch }) => {
     if (!draftLoaded || restorable || !writable) throw new Error('草稿尚未安全載入，無法覆寫。')
     const value: TeachingDraftLocalV1 = { version: 1, draftId, ...scope, mode: 'create',
       baseRevision: base.expected.revision, baseDigest: await fingerprintV7Raw(base.expected.raw), lessonSourceDigest: null,
@@ -85,6 +88,8 @@ export function TeachingOutlineModalV11({ snapshot: initialSnapshot, scope, writ
   const choose = (id: string | null) => guard(() => {
     const next = data.outlineRevisions.find((r) => r.id === outlines.find((o) => o.id === id)?.currentRevisionId)?.chapters ?? []
     setSelected(id); setChapters(structuredClone(next)); baseline.current = JSON.stringify(next)
+    const nextName = outlines.find((o) => o.id === id)?.name ?? ''
+    setName(nextName); baselineName.current = nextName
     setCreating(id === null); setChapterId(null); setSectionId(null); setPanel('plan'); setBatchMode(null)
     setBatch(''); setPending([]); setPendingIds([]); setError(''); setNotice('')
   })
@@ -124,16 +129,23 @@ export function TeachingOutlineModalV11({ snapshot: initialSnapshot, scope, writ
   </span>
   const save = () => {
     const at = new Date().toISOString()
+    if ((creating || outline?.name !== undefined || name !== '') && !name.trim()) { setError('請填寫課程計畫名稱。'); return }
     if (chapters.some((c) => !c.name.trim() || c.units.some((u) => !u.name.trim()))) { setError('單元與章節名稱不可空白。'); return }
     if (batch.trim()) { setError('請先加入批次貼上的內容，再儲存。'); return }
     const affected = outline ? previewOutlineBatchV11(data, outline.id, chapters) : null
-    const input = outline ? { outlineId: outline.id, revisionId: crypto.randomUUID(), expectedRevisionId: outline.currentRevisionId,
+    const contentChanged = JSON.stringify(chapters) !== baseline.current
+    const input = outline && contentChanged ? { outlineId: outline.id, revisionId: crypto.randomUUID(), expectedRevisionId: outline.currentRevisionId,
       chapters, at, confirmed: true as const } : null
+    if (outline && !contentChanged && name === baselineName.current) { setNotice('沒有未儲存的計畫變更。'); return }
     setConfirmation({ text: outline
-      ? `發布單元／章節新版本。相關班級：${affected?.affectedClassIds.map((id) => data.classes.find((c) => c.id === id)?.name).join('、') || '尚無'}。原版本與歷史保留；各班需經配置確認後才套用新版。移除的單元／章節：${affected?.removedNodeIds.length ?? 0} 項。`
-      : '建立此科目的新課程計畫，單元與章節將一次儲存。',
-      operation: input ? (host, base) => host.publishOutline(base, input) : (host, base) => host.createOutline(base,
-        { id: crypto.randomUUID(), revisionId: crypto.randomUUID(), ...scope, chapters, at }), close: !!outline && !pending.length })
+      ? `${name.trim() ? `儲存計畫名稱「${name.trim()}」。` : ''}${contentChanged ? `發布單元／章節新版本。相關班級：${affected?.affectedClassIds.map((id) => data.classes.find((c) => c.id === id)?.name).join('、') || '尚無'}。原版本與歷史保留；各班需經配置確認後才套用新版。移除的單元／章節：${affected?.removedNodeIds.length ?? 0} 項。` : '原班級配置、內容版本與教學歷史保持不變。'}`
+      : `建立課程計畫「${name.trim()}」，單元與章節將一次儲存。`,
+      operation: outline ? name.trim()
+        ? (host, base) => host.saveOutline(base, { outlineId: outline.id, name, expectedRaw: JSON.stringify(outline), confirmed: true,
+          revision: input ?? undefined })
+        : (host, base) => host.publishOutline(base, input!)
+        : (host, base) => host.createOutline(base,
+          { id: crypto.randomUUID(), revisionId: crypto.randomUUID(), ...scope, name, chapters, at }), close: !!outline && !pending.length })
   }
   const assign = () => {
     if (!outline || !classIds.length) return
@@ -160,7 +172,7 @@ export function TeachingOutlineModalV11({ snapshot: initialSnapshot, scope, writ
       // Do not lose the unassigned chapter pool, or recreate already grouped nodes after reload.
       let draftConfirmed = true
       try {
-        if (pending.length) await saveDraft(next, { kind: 'outline-planning', selected: nextSelected, chapters, pending, batch: '' })
+        if (pending.length) await saveDraft(next, { kind: 'outline-planning', selected: nextSelected, name, chapters, pending, batch: '' })
         else if (savedDraft.current && draftRaw.current) {
           await clearTeachingDraftAfterReceiptV11(store, savedDraft.current, draftRaw.current, receipt)
           draftRaw.current = null; savedDraft.current = null
@@ -170,6 +182,8 @@ export function TeachingOutlineModalV11({ snapshot: initialSnapshot, scope, writ
       else if (!outline && !pending.length) { baseline.current = JSON.stringify(chapters); setSelected(nextSelected); setCreating(false); setBatch(''); setBatchMode(null); setPanel('plan'); setNotice('已儲存，可繼續配置班級。') }
       else { baseline.current = JSON.stringify(chapters); setSelected(nextSelected); setCreating(false); setBatch(''); setBatchMode(null); setPanel('plan'); setNotice('已儲存，可繼續配置班級或建立課程計畫。') }
       setConfirmation(null)
+      const committedName = next.data.courseOutlines.find((o) => o.id === nextSelected)?.name ?? ''
+      setName(committedName); baselineName.current = committedName
     } catch (e) { setError(teachingErrorV11(e)); setConfirmation(null) }
     finally { busyRef.current = false; setBusy(false) }
   }
@@ -192,6 +206,8 @@ export function TeachingOutlineModalV11({ snapshot: initialSnapshot, scope, writ
         {restorable && <section className="outline-message" role="status"><p>{restorable.stale ? '計畫草稿的資料已變更，請核對後再繼續。' : '找到尚未完成的課程計畫草稿。'}</p>
           <div className="outline-inline-actions"><button disabled={restorable.stale || !restorable.payload} onClick={() => { const p = restorable.payload!;
             setSelected(p.selected); setCreating(p.selected === null); setChapters(p.chapters); setPending(p.pending); setBatch(p.batch);
+            baselineName.current = outlines.find((o) => o.id === p.selected)?.name ?? '';
+            setName(p.name ?? baselineName.current);
             setBatchMode(p.pending.length ? 'pending' : null); setChapterId(null); setSectionId(null); setPanel('plan');
             baseline.current = JSON.stringify(data.outlineRevisions.find((r) => r.id === outlines.find((o) => o.id === p.selected)?.currentRevisionId)?.chapters ?? []);
             setRestorable(null)
@@ -201,23 +217,23 @@ export function TeachingOutlineModalV11({ snapshot: initialSnapshot, scope, writ
             try { store.removeItem(key); if (store.getItem(key) !== null) throw new Error('草稿清除失敗。'); draftRaw.current = null; setRestorable(null) } catch (e) { setError(teachingErrorV11(e)) }
           }}>捨棄此規劃草稿</button></div></section>}
         {!outlines.length && !creating && <p className="outline-list-empty">尚無課程計畫。</p>}
-        {creating && <div className="outline-plan-item"><button type="button" className="outline-plan-choice" aria-label="尚未儲存的課程計畫" aria-pressed={true} onClick={() => navigate('plan')}><strong>新課程計畫</strong><small>尚未儲存</small></button>{tree()}</div>}
+        {creating && <div className="outline-plan-item"><button type="button" className="outline-plan-choice" aria-label="尚未儲存的課程計畫" aria-pressed={true} onClick={() => navigate('plan')}><strong>{name || '新課程計畫'}</strong><small>尚未儲存</small></button>{tree()}</div>}
         {outlines.map((o) => <div className="outline-plan-item" key={o.id}>
-          <button type="button" className="outline-plan-choice" aria-label={outlineSummary(o.id)} aria-pressed={o.id === selected} onClick={() => choose(o.id)}>
-            <strong>未命名課程計畫</strong><small>{outlineSummary(o.id)}</small>
+          <button type="button" className="outline-plan-choice" aria-label={teachingOutlineNameV11(o)} aria-pressed={o.id === selected} onClick={() => choose(o.id)}>
+            <strong>{teachingOutlineNameV11(o)}</strong><small>{outlineSummary(o.id)}</small>
           </button>
           {o.id === selected && tree()}
         </div>)}
       </aside>
       <div className="teaching-outline-editor">
-        {panel !== 'list' && <button type="button" className="teaching-mobile-back" onClick={() => panel === 'plan' ? guard(() => setPanel('list')) : navigate(panel === 'section' ? 'unit' : 'plan')}>返回{panel === 'section' ? '單元' : panel === 'unit' ? '計畫' : '清單'}</button>}
+        {panel !== 'list' && <button type="button" className="teaching-mobile-back" disabled={busy} onClick={() => panel === 'plan' ? guard(() => setPanel('list')) : navigate(panel === 'section' ? 'unit' : 'plan')}><ArrowLeft size={18} aria-hidden="true" />返回{panel === 'section' ? '單元' : panel === 'unit' ? '課程計畫' : '課程計畫清單'}</button>}
         {notice && <p className="outline-message" role="status">{notice}</p>}
         {error && <p role="alert" className="form-error">{error}</p>}
         {panel === 'list' && <section className="outline-empty-workspace"><h3>選擇課程計畫</h3><p>從左側選擇計畫，或建立一份新計畫。</p></section>}
         {panel !== 'list' && <fieldset disabled={!writable || busy || !draftLoaded || !!restorable} className="teaching-outline-fields">
           {panel === 'plan' && <>
-            <div className="outline-workspace-heading"><span>課程計畫</span><h3>{creating ? '建立課程計畫' : '計畫設定'}</h3><p>管理單元、章節與適用班級。</p></div>
-            <div className="outline-name-slot"><strong>計畫名稱</strong><span>名稱功能尚未開放</span></div>
+            <div className="outline-workspace-heading"><span>{creating ? '課程計畫' : teachingOutlineNameV11(outline ?? {})}</span><h3>{creating ? '建立課程計畫' : '計畫設定'}</h3><p>管理單元、章節與適用班級。</p></div>
+            <label className="outline-name-slot">計畫名稱<input value={name} placeholder="未命名課程計畫" required={creating || outline?.name !== undefined} onChange={(e) => setName(e.target.value)} /></label>
             <section className="outline-section"><div className="outline-section-heading"><div><h4>單元</h4><p>依授課順序整理。</p></div><button type="button" onClick={addUnit}>新增單元</button></div>
               {!chapters.length && <p className="outline-muted">尚無單元，先新增第一個單元。</p>}
               <div className="outline-node-list">{chapters.map((c) => <div className="outline-node-row" key={c.id}
@@ -238,7 +254,7 @@ export function TeachingOutlineModalV11({ snapshot: initialSnapshot, scope, writ
             {outline && <section className="outline-section outline-assignment"><div className="outline-section-heading"><div><h4>適用班級</h4><p>儲存計畫後可配置或更換。</p></div></div>
               <fieldset disabled={dirty}><div className="outline-class-grid">{data.classes.filter((c) => teachingScopeV11(data, scope.projectId, scope.timetableId, c.id, scope.subjectId)).map((c) => <label key={c.id} className="checkbox-row"><input type="checkbox" checked={classIds.includes(c.id)} onChange={() => setClassIds((ids) => ids.includes(c.id) ? ids.filter((id) => id !== c.id) : [...ids, c.id])} />{c.name}</label>)}</div>
                 <label>配置生效日期<input type="date" value={effectiveStart} onChange={(e) => setEffectiveStart(e.target.value)} /></label>
-                <div className="outline-inline-actions"><button type="button" disabled={!classIds.length} onClick={assign}>預覽班級配置</button><button type="button" onClick={() => setConfirmation({ text: '複製此計畫的單元與章節，建立新計畫；班級進度及紀錄不會複製。', operation: (host, base) => host.copyOutline(base, { sourceOutlineId: outline.id, outlineId: crypto.randomUUID(), revisionId: crypto.randomUUID(), at: new Date().toISOString(), idForNode: () => crypto.randomUUID() }), close: true })}>複製計畫</button></div>
+                <div className="outline-inline-actions"><button type="button" disabled={!classIds.length} onClick={assign}>預覽班級配置</button><button type="button" onClick={() => { if (!name.trim()) { setError('請填寫課程計畫名稱，再複製計畫。'); return }; setConfirmation({ text: `複製計畫「${name.trim()}」的單元與章節，建立新計畫；班級進度及紀錄不會複製。`, operation: (host, base) => host.copyOutline(base, { sourceOutlineId: outline.id, name, outlineId: crypto.randomUUID(), revisionId: crypto.randomUUID(), at: new Date().toISOString(), idForNode: () => crypto.randomUUID() }), close: true }) }}>複製計畫</button></div>
               </fieldset>
             </section>}
           </>}
@@ -270,7 +286,7 @@ export function TeachingOutlineModalV11({ snapshot: initialSnapshot, scope, writ
     {leaving && <Modal trapFocus title="放棄未儲存變更？" onClose={() => setLeaving(null)}><div className="form-actions">
       <button onClick={() => { try { const key = teachingDraftKeyV11(scope.projectId, scope.timetableId, draftId); if (store.getItem(key) !== draftRaw.current) throw new Error('其他分頁已修改草稿。'); store.removeItem(key);
         if (store.getItem(key) !== null) throw new Error('草稿清除失敗。'); draftRaw.current = null; savedDraft.current = null;
-        setChapters(JSON.parse(baseline.current)); setBatch(''); setPending([]); leaving(); setLeaving(null)
+        setChapters(JSON.parse(baseline.current)); setName(baselineName.current); setBatch(''); setPending([]); leaving(); setLeaving(null)
       } catch (e) { setError(teachingErrorV11(e)); setLeaving(null) } }}>放棄變更</button>
       <button onClick={() => { void saveDraft().then(() => { leaving(); setLeaving(null) }).catch((e) => { setError(teachingErrorV11(e)); setLeaving(null) }) }}>保留草稿並離開</button>
       <button className="primary-button" onClick={() => setLeaving(null)}>繼續編輯</button></div></Modal>}

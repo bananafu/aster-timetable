@@ -11,8 +11,6 @@ const appearance = (column: Locator) => column.evaluate((element) => {
 test('Formal V9 Today returns to the Taipei Sunday-first week in both views after navigation and reload',
   async ({ browser, baseURL }) => {
     const context = await browser.newContext({ timezoneId: 'Asia/Taipei' })
-    await context.route(/^https:\/\/fonts\.(?:googleapis|gstatic)\.com\//,
-      (route) => route.abort('blockedbyclient'))
     const page = await context.newPage()
     try {
       await page.clock.setFixedTime(new Date('2026-11-14T16:30:00Z'))
@@ -94,8 +92,6 @@ test('Formal V9 Today returns to the Taipei Sunday-first week in both views afte
 test('Formal V9 repaints the today column when a visible page crosses local midnight',
   async ({ browser, baseURL }) => {
     const context = await browser.newContext({ timezoneId: 'Asia/Taipei' })
-    await context.route(/^https:\/\/fonts\.(?:googleapis|gstatic)\.com\//,
-      (route) => route.abort('blockedbyclient'))
     const page = await context.newPage()
     try {
       await page.clock.install({ time: new Date('2026-11-15T15:59:30Z') })

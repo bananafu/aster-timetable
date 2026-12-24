@@ -26,11 +26,13 @@ export function createV11PreviewFixture() {
   const at = '2026-03-01T00:00:00.000Z'
   const id = () => crypto.randomUUID()
   const outlineId = id(), revisionId = id()
-  data = createOutlineV11(data, { id: outlineId, revisionId, projectId,
+  data = createOutlineV11(data, { name: 'Test plan', id: outlineId, revisionId, projectId,
     timetableId: 'preview-timetable-a', subjectId: 'preview-subject-a', at,
     chapters: [{ id: id(), name: '閱讀與表達', note: '', plannedLessons: 12, order: 0,
       units: [{ id: id(), name: '閱讀理解', note: '', plannedLessons: 4, order: 0 },
         { id: id(), name: '文章結構', note: '', plannedLessons: 6, order: 1 }] }] })
+  // Keep this pre-R5 fixture unnamed to exercise lossless legacy reads and teacher naming.
+  data = { ...data, courseOutlines: data.courseOutlines.map(({ name: legacyName, ...outline }) => { void legacyName; return outline }) }
   for (const classId of ['preview-class-a', 'preview-class-b']) {
     const schoolClass = data.classes.find((c) => c.id === classId)!
     data = assignOutlineV11(data, { id: id(), scope: { projectId,
