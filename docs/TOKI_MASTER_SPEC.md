@@ -1009,6 +1009,20 @@ R4 `formal-four.json`／log／classification 逐案核對；239 筆既有 R4 evi
 
 ---
 
+### 09.18 R6-0 Finalization：UI Development Baseline [PASS；僅限開發基線與隔離 Preview 建立]
+
+- **2026-12-24 使用者接受決策**：接受已建立的 R5 checkpoint、R6 worktree、備份及同磁碟區限制、既有隔離 Preview 啟動與 HTTP 200 證據；取消 R6-0 剩餘 UI Smoke Check。R6-0 最終為 **PASS**，範圍只限開發基線及隔離 Preview 建立，不代表產品功能、資料安全全套或 UI／UX 已通過新一輪驗收。
+- **R5 基線**：原 checkout `C:\Users\user\Developer\aster-timetable`、分支 `dev/toki-4d-ui-subject-management`；原 HEAD `ccc221c820f97c30dd87cd4f9a1e31dc7e2d50c5`。416 個來源檔與 Final Review 封存相符後，建立本機 checkpoint `fd245df9c51a71b3e2a78f847ba18fe814314c75`，僅納入 40 個已確認的 R5 程式／測試／必要規格路徑；15 張未追蹤圖片與原 checkout 保留，未將大量證據或 ZIP 加入 Git。
+- **備份**：`C:\Users\user\TokiBackups\R6-0-20261224T040939Z\r5-before-checkpoint.zip`；SHA-256 `7c67404d911b82a054ed034f706f22dba48637bc49b3c21561695fe6a1d106eb`。5,526 個 entries 驗證通過，manifest 在同目錄。位置為非 OneDrive 的獨立目錄，但仍位於同一 `C:` 磁碟區，**不是異地或獨立實體儲存備份**；使用者接受此限制。
+- **R6 開發環境**：`C:\Users\user\Developer\aster-timetable-r6-ui`、分支 `dev/toki-r6-ui-development`，直接承接上述 checkpoint；建立及依 lockfile 離線安裝依賴後工作樹乾淨。未從較舊 OneDrive checkout 建立，未恢復其他已刪除的開發規格。本節是 checkpoint 之後的未提交文件追加，與 R5 checkpoint 明確區隔；本次 Finalization 不 commit／push／部署。
+- **Preview**：沿用既有 `npm run dev -- --host 127.0.0.1 --port 41760 --strictPort`；完整網址 `http://127.0.0.1:41760/aster-timetable/?runtime=v11-preview`。本次 Finalization 再次連線取得 HTTP 200 與 Toki 頁面，伺服器持續保留，無須重啟。既有 DEV-only V11 Preview 使用合成 fixture、`toki-disposable-v11-preview:` namespace 及既有 V11 Host，與正式資料環境隔離；沒有正式資料遷移或解除 Runtime Gate／Recovery。
+- **自 R6 起的驗收責任 [決策]**：所有 UI／UX 介面及人工操作驗收均由使用者親自負責。Codex 不主動進行逐頁 UI Smoke Check、Computer Use 操作或以自動／人工介面操作代替使用者驗收；已人工驗收的 UI／UX 維持不變，新增介面與操作流程仍須先經使用者確認。
+- **自動化與安全要求保留**：依每輪具體變更保留必要的自動化功能測試及資料安全驗證，包括適用的 domain／validator、scope 隔離、Host、Web Locks、revision／CAS、receipt／readback、備份與 Recovery。人工驗收責任的調整不取消上述要求，不允許弱化斷言、提高 timeout 來掩飾失敗，亦不得把未確認的功能結果記為 PASS。
+- **未確認結果與歷史判定**：取消的剩餘 smoke 項目不補記為 PASS；先前中斷的教學紀錄儲存結果維持未確認，本輪不再操作或確認。R5 技術驗收仍為 **PARTIAL**，停止擴修，五項未確認風險與 §09.17 判定不變；Mac 證據只適用 R3 快照。固定 4-worker 正式／serial／stress 策略保持；正式 V11 啟用、V12、真實資料操作與部署限制持續有效，優先沿用現有 V11 資料契約與單一 Host。
+- **證據與停止**：沿用 R6-0 的 `checkpoint-result.json`、`backup-result.json`、`worktree-result.json` 及 Dev Server 紀錄（原證據位於 OneDrive checkout 的 `test-results/r6-0/`）。本次只追加本節並確認 HTTP 連線，沒有操作介面、執行測試、重啟 R5 診斷或修改產品程式。R6-0 完成後停止，等待使用者下一項功能需求，不自行開始 R6-1。
+
+---
+
 ## 10. Roadmap、發布範圍與驗收 [決策]
 
 ### 10.1 排程：以完整可用功能為里程碑
