@@ -18,6 +18,10 @@ vi.mock('./FormalV9Composition', () => ({
   FormalV9Composition: () => { v9Mount(); return <div>V9 formal App</div> },
 }))
 vi.mock('./V9LocalPreview', () => ({ V9LocalPreview: () => <div>V9 local preview</div> }))
+vi.mock('./V11TeachingPreview', () => ({
+  V11TeachingPreview: () => <div>V11 fixture preview</div>,
+  V11AccountPreview: () => <div>V11 account preview</div>,
+}))
 
 const v9Document = JSON.stringify({ ...createEmptyAppDataV8(), schemaVersion: 9 })
 const createdAt = '2026-10-26T00:00:00.000Z'
@@ -79,6 +83,22 @@ afterEach(() => {
 })
 
 describe('development V9 local preview entry', () => {
+  it('requires the exact additional account Preview flag and leaves the original Preview entry intact', async () => {
+    window.history.replaceState({}, '', '/aster-timetable/?runtime=v11-preview')
+    const first = render(<DevAppEntry />)
+    expect(await screen.findByText('V11 fixture preview')).toBeTruthy()
+    first.unmount()
+    window.history.replaceState({}, '', '/aster-timetable/?runtime=v11-preview&account-preview=1')
+    render(<DevAppEntry />)
+    expect(await screen.findByText('V11 account preview')).toBeTruthy()
+  })
+
+  it('never lets the account Preview flag bypass the formal Runtime Gate', async () => {
+    window.history.replaceState({}, '', '/aster-timetable/?runtime=formal&account-preview=1')
+    render(<DevAppEntry />)
+    expect(await screen.findByRole('dialog', { name: '開始使用 Toki' })).toBeTruthy()
+    expect(screen.queryByText('V11 account preview')).toBeNull()
+  })
   it('mounts the existing formal V9 composition after explicit fresh initialization', async () => {
     provideLock()
     expect((await initializeFreshV9(localStorage,

@@ -7,6 +7,7 @@ import { projectV11ToV9 } from './data/validators/v11'
 import { useAppDataV11 } from './hooks/useAppDataV11'
 import { reconcileFormalProjectTimetableV9Selection, type FormalProjectTimetableV9Selection } from './formalProjectTimetableV9'
 import { fromDateKey } from './lib/date'
+import { PreviewAccountGate } from './auth/PreviewAccount'
 
 function PreviewWorkspace({ store }: { store: ReturnType<typeof scopedV11PreviewStore> }) {
   const adapter = useAppDataV11(store)
@@ -58,4 +59,9 @@ export function V11TeachingPreview() {
   }, [store])
   if (status !== 'ready') return <main role="alert">{status === 'loading' ? '正在準備隔離測試資料…' : '隔離測試資料初始化未完成，證據已保留；正式資料未操作。'}</main>
   return <PreviewWorkspace store={store} />
+}
+
+/** The account exercise is a separate opt-in wrapper around the same disposable V11 fixture. */
+export function V11AccountPreview() {
+  return <PreviewAccountGate><V11TeachingPreview /></PreviewAccountGate>
 }

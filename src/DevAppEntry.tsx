@@ -15,6 +15,8 @@ const LocalPreview = import.meta.env.DEV
   ? lazy(() => import('./V9LocalPreview').then((module) => ({ default: module.V9LocalPreview }))) : null
 const TeachingPreview = import.meta.env.DEV
   ? lazy(() => import('./V11TeachingPreview').then((module) => ({ default: module.V11TeachingPreview }))) : null
+const AccountTeachingPreview = import.meta.env.DEV
+  ? lazy(() => import('./V11TeachingPreview').then((module) => ({ default: module.V11AccountPreview }))) : null
 
 const isLocalV9PreviewHost = (development: boolean, hostname: string) =>
   development && (hostname === 'localhost' || hostname === '127.0.0.1')
@@ -236,6 +238,10 @@ export function DevAppEntry() {
   if (TeachingPreview && isLocalV9PreviewHost(import.meta.env.DEV, window.location.hostname)
     && new URLSearchParams(window.location.search).getAll('runtime').length === 1
     && new URLSearchParams(window.location.search).get('runtime') === 'v11-preview') {
+    if (AccountTeachingPreview && new URLSearchParams(window.location.search).getAll('account-preview').length === 1
+      && new URLSearchParams(window.location.search).get('account-preview') === '1') {
+      return <Suspense fallback={null}><AccountTeachingPreview /></Suspense>
+    }
     return <Suspense fallback={null}><TeachingPreview /></Suspense>
   }
   const runtime = selectDevRuntimeEntry(import.meta.env.DEV, window.location.hostname, window.location.search)

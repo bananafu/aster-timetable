@@ -1,7 +1,7 @@
 # Toki — Master Specification
 
 > **文件性質**：單一長期產品／技術契約與 Codex 精簡上下文。**文件不是程式修改、schema/key 變更、Git 寫入或部署授權。**  
-> **文件版本**：R5-D-5C-R5-R4 Final Regression Strategy & Closure · 2026-12-24（PARTIAL；正式回歸未全通過）
+> **文件版本**：R6-1B Firebase Authentication 隔離實作 · 2026-12-27（真實登入與 UI 人工驗收待完成；R5 技術驗收維持 PARTIAL）
 > **文件路徑**：`docs/TOKI_MASTER_SPEC.md`  
 > **產品目標**：個人教師的完整教學工作管理平台；課表為核心，整合會議活動、教學進度、作業評量、資料與備份管理。  
 > **階段標記**：`[決策]` 已由使用者核定；`[歷史驗收]` 來自過去 Codex 報告、**非目前 checkout 即時驗證**；`[規劃]` 尚未實作；`[待驗證]` 技術或程式狀態仍須查證；`[歷史／取代]` 僅留沿革。
@@ -32,7 +32,7 @@
 
 **Roadmap 順序 [決策]**：先穩定 Formal V9 → 完成課表／跨日活動及永久異動缺口 → 教學進度 → 作業及評量 → Google 登入／手動 Drive 同步 → 全面發布驗收。先發布**完整教學功能本機版**，之後發布**Google 雲端正式版**。
 
-**目前授權範圍**：R5-D-5C-R5-R4 已獲使用者正式核准方案 B，實作 4-worker 正式／1-worker 隔離／自動 worker 壓力策略、原第 708 行案例最小等待修正、完整回歸與結案審查。產品 UI／UX 與資料契約凍結；不得提高 timeout／retry、啟用 V11、操作真實資料、變更 schema／key／V12 或執行 Git stage／add／commit／push／reset／stash／部署。實際結果及 PARTIAL／停止條件見第 09.16 節；第 09.14／09.15 節保留歷史證據。
+**目前授權範圍**：R6-1B 僅於 R6 worktree 的明確 DEV Preview 旗標接入 Firebase Google Popup 身分驗證、歡迎頁、本機模式及帳戶入口；不關聯或隔離資料、不啟用正式 V11、不執行同步或真實資料遷移。實際範圍與驗收界線見第 09.19 節。R5 的方案 B 與回歸 PARTIAL 仍依第 09.16–09.17 節保留，R6-0 開發基線 PASS 見第 09.18 節。Git 寫入與部署未授權。
 
 ### 00.4 狀態快照
 
@@ -45,7 +45,7 @@
 | 永久修改／交換／結束 | `[待驗證]` 不得直接沿用舊 V4「完成」宣稱 |
 | 教學進度 | `[歷史驗收]` R4-UI、R5／R1／R2／R3 技術結果與失敗證據保留於第 09.12–09.15 節。`[決策]` R5 桌面／手機已人工驗收並凍結；方案 B 三模式已核准。R4 正式 4-worker 1774/1779、5 FAIL，其他完整結果與 Mac 接受決策／本機查核界線見第 09.16 節，最終 PARTIAL，未具結案條件。正式 V11 啟用與真實遷移仍關閉 |
 | 作業／評量 | `[規劃]` 產品需求已核定，尚未進入本輪實作範圍 |
-| Google 登入／Drive 手動同步 | `[規劃]` 尚未實作 |
+| Google 登入／Drive 手動同步 | `[R6-1B 隔離實作]` Firebase Google Popup 身分驗證僅接入可選 localhost DEV Preview；真實登入待使用者驗收。帳戶資料關聯／隔離、Drive 同步與正式環境啟用均未實作 |
 
 ---
 
@@ -296,9 +296,11 @@
 
 ---
 
-## 08. Google 帳號與 Drive 手動同步 [決策；規劃中，未實作]
+## 08. Google 帳號與 Drive 手動同步 [決策；身分驗證僅 DEV Preview 隔離實作，資料隔離與同步未實作]
 
 ### 08.1 身分與資料隔離
+
+- **R6-1B 分階段決策**：先在明確啟用的隔離 DEV Preview 完成 Firebase Authentication／Google Popup 身分驗證。本輪登入後仍使用同一份既有本機測試資料；不建立帳戶資料所有權、帳戶 namespace 或同步。不同帳戶本機空間的下列長期契約保留，待 R6-1C 另行授權實作。正式入口未啟用帳戶功能。實際邊界見第 09.19 節。
 
 - 長期使用 Google 帳號登入；雲端資料放在 Google Drive 的 **`appDataFolder` 隱藏應用資料區**，不是一般可見資料夾，也不是已決定使用 Firestore。
 - 不同 Google 帳號各有**獨立本機資料空間、個人偏好與同步歷史**；不能直接讀寫彼此資料。無登入時的本機資料為獨立空間。
@@ -1020,6 +1022,15 @@ R4 `formal-four.json`／log／classification 逐案核對；239 筆既有 R4 evi
 - **自動化與安全要求保留**：依每輪具體變更保留必要的自動化功能測試及資料安全驗證，包括適用的 domain／validator、scope 隔離、Host、Web Locks、revision／CAS、receipt／readback、備份與 Recovery。人工驗收責任的調整不取消上述要求，不允許弱化斷言、提高 timeout 來掩飾失敗，亦不得把未確認的功能結果記為 PASS。
 - **未確認結果與歷史判定**：取消的剩餘 smoke 項目不補記為 PASS；先前中斷的教學紀錄儲存結果維持未確認，本輪不再操作或確認。R5 技術驗收仍為 **PARTIAL**，停止擴修，五項未確認風險與 §09.17 判定不變；Mac 證據只適用 R3 快照。固定 4-worker 正式／serial／stress 策略保持；正式 V11 啟用、V12、真實資料操作與部署限制持續有效，優先沿用現有 V11 資料契約與單一 Host。
 - **證據與停止**：沿用 R6-0 的 `checkpoint-result.json`、`backup-result.json`、`worktree-result.json` 及 Dev Server 紀錄（原證據位於 OneDrive checkout 的 `test-results/r6-0/`）。本次只追加本節並確認 HTTP 連線，沒有操作介面、執行測試、重啟 R5 診斷或修改產品程式。R6-0 完成後停止，等待使用者下一項功能需求，不自行開始 R6-1。
+
+---
+
+### 09.19 R6-1B Firebase Authentication [隔離實作；真實登入與 UI 人工驗收待使用者執行]
+
+- **決策與入口**：採 Firebase Authentication 模組化 SDK、Google Sign-in Popup、選擇性登入與記住本機模式。僅在 localhost DEV 且 `runtime=v11-preview&account-preview=1` 時掛載帳戶流程；原 `runtime=v11-preview` 不變，正式 Runtime Gate、V7／V9／V10 Host、V11 blocked 狀態及 Recovery 不變。歡迎頁、側邊欄底部帳戶選單與登出僅屬此隔離入口。已驗收的其他 UI／UX 不重排。
+- **設定與工作階段**：Firebase Web app config 由 `.env.local` 讀取 `VITE_FIREBASE_API_KEY`、`VITE_FIREBASE_AUTH_DOMAIN`、`VITE_FIREBASE_PROJECT_ID`、`VITE_FIREBASE_APP_ID`；`.env.example` 為空白範本，`.env.local` 已由 `.gitignore` 排除。缺少設定時仍可進入本機模式；登入按鈕停用。Auth adapter 使用 `onAuthStateChanged` 等待初始狀態、`browserLocalPersistence`、`signInWithPopup` 與 `signOut`；Popup 取消、封鎖及網路失敗保留可重試狀態。沒有假登入或外部 Firebase 專案操作。
+- **資料邊界**：登入只取得身分，既有本機 canonical document、備份、Recovery、草稿與偏好不因 UID 更換、複製、搬移、上傳或遷移。新 `toki-r6-auth-preview:local-mode` key 只記住隔離 Preview 的本機模式選擇；明確登出後回歡迎頁且移除該選擇，不刪除產品資料。帳戶 namespace、真正的帳戶資料隔離及跨裝置同步均留待後續獨立授權；未請求 Drive、Calendar 或 Gmail scope，也未建立 Firestore 依賴。
+- **驗證界線**：僅執行 R6-1B 定向 Auth／入口／Formal Gate 測試、lint、TypeScript／build 與 diff check；mock Auth 測試不能當成真實 Google 登入、手機操作或 UI／UX 人工驗收。R5 技術判定仍 PARTIAL，R6-0 基線仍 PASS。正式環境、V11 activation、真實資料遷移、Commit／Push／部署均未授權。
 
 ---
 

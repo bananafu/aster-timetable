@@ -1,5 +1,6 @@
-import { AlertCircle, CalendarDays, Check, GraduationCap, LayoutDashboard, LibraryBig, ListChecks, Settings, Shapes, Users, X } from 'lucide-react'
-import type { Ref } from 'react'
+import { AlertCircle, CalendarDays, Check, GraduationCap, LayoutDashboard, LibraryBig, ListChecks, Settings, Shapes, UserRound, Users, X } from 'lucide-react'
+import { useState, type Ref } from 'react'
+import { usePreviewAccount } from '../auth/PreviewAccountContext'
 import type { StorageStatus } from '../hooks/useLocalStorage'
 import type { TimetableProject } from '../types'
 import { MobileBottomNavigation } from './PreviewShellNavigation'
@@ -29,6 +30,8 @@ interface SidebarProps {
   storageLabel?: string
   teachingEnabled?: boolean
   academicManagementEnabled?: boolean
+  accountExitBlocked?: boolean
+  onAccountSignOut?: () => void
 }
 
 const navItems = [
@@ -37,7 +40,9 @@ const navItems = [
   { id: 'events', label: '會議與活動', icon: Users },
 ]
 
-export function Sidebar({ activePage, onNavigate, open, onOpen, onClose, storageStatus, projects, activeProjectId, onProjectChange, canManageResources = Boolean(activeProjectId) && storageStatus === 'saved', resourceMode = null, subjectCount, classCount, collapsed, onCollapsedChange, subjectManagerButtonRef, classManagerButtonRef, projectSelectionDisabled = false, workspaceUnavailableReason, workspaceUnavailableReasons, storageLabel, teachingEnabled = false, academicManagementEnabled = false }: SidebarProps) {
+export function Sidebar({ activePage, onNavigate, open, onOpen, onClose, storageStatus, projects, activeProjectId, onProjectChange, canManageResources = Boolean(activeProjectId) && storageStatus === 'saved', resourceMode = null, subjectCount, classCount, collapsed, onCollapsedChange, subjectManagerButtonRef, classManagerButtonRef, projectSelectionDisabled = false, workspaceUnavailableReason, workspaceUnavailableReasons, storageLabel, teachingEnabled = false, academicManagementEnabled = false, accountExitBlocked = false, onAccountSignOut }: SidebarProps) {
+  const account = usePreviewAccount()
+  const [accountOpen, setAccountOpen] = useState(false)
   const items = teachingEnabled ? [...navItems, { id: 'teaching', label: '教學進度', icon: ListChecks }] : navItems
   const statusLabel = storageLabel ?? (storageStatus === 'saved' ? '已儲存至此裝置'
     : storageStatus === 'conflict' ? '偵測到多分頁衝突'
@@ -85,6 +90,23 @@ export function Sidebar({ activePage, onNavigate, open, onOpen, onClose, storage
             <div className="avatar">T</div>
             <div><strong>{projects.find((project) => project.id === activeProjectId)?.name ?? '課表專案'}</strong><span>個人教師工作空間</span></div>
           </div>
+          {account && <div className="preview-account">
+            <button type="button" aria-label="帳戶" aria-expanded={accountOpen} title={collapsed ? '帳戶' : undefined}
+              onClick={() => setAccountOpen((value) => !value)}>
+              {account.user?.photoURL ? <img className="account-avatar" src={account.user.photoURL} alt="" referrerPolicy="no-referrer" />
+                : <UserRound size={19} strokeWidth={1.8} />}
+              <span className="sidebar-item-label">{account.user?.name || account.user?.email || '本機模式'}</span>
+            </button>
+            {accountOpen && <div className="preview-account-menu">
+              <p>{account.user ? account.user.email || account.user.name : '目前使用本機模式'}</p>
+              {account.user ? <button type="button" disabled={account.busy || accountExitBlocked}
+                onClick={() => { onAccountSignOut?.(); setAccountOpen(false) }}>登出</button>
+                : <button type="button" disabled={!account.configured || account.busy || accountExitBlocked}
+                  onClick={() => { void account.signIn() }}>使用 Google 帳戶登入</button>}
+              {!account.configured && <p>尚未設定 Firebase。</p>}
+              {account.error && <p role="alert">{account.error}</p>}
+            </div>}
+          </div>}
         </div>
       </aside>
       <MobileBottomNavigation items={navItems.map((item) => ({ ...item,

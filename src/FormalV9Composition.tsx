@@ -12,6 +12,7 @@ import { FirstUseView, ProjectLifecycleView, type ProjectLifecycleViewData } fro
 import { MultiSchoolSchedule } from './components/MultiSchoolSchedule'
 import { OverviewCalendar } from './components/OverviewCalendar'
 import { Sidebar } from './components/Sidebar'
+import { usePreviewAccount } from './auth/PreviewAccountContext'
 import { TimetableControls, TimetableForm, TimetableInfoDialog } from './components/TimetableControls'
 import { Topbar } from './components/Topbar'
 import type { ProjectLifecycleActions } from './formalV7ProjectTimetableActions'
@@ -148,6 +149,7 @@ export function FormalCompositionWithManagement({ management, teachingPort, teac
 /** Shared V9 shell. Preview callers provide only memory data and selection callbacks. */
 export function FormalV9Workspace({ data, selection, onProjectChange, onTimetableChange, source,
   initialWeekStart, initialPage = 'dashboard', teaching }: FormalV9WorkspaceProps) {
+  const account = usePreviewAccount()
   const formal = source.kind === 'formal' ? source : null
   const host = formal?.management.host ?? null
   const controller = formal?.management.controller ?? null
@@ -455,7 +457,13 @@ export function FormalV9Workspace({ data, selection, onProjectChange, onTimetabl
       canManageResources={Boolean(project) && writable} resourceMode={resource?.mode ?? null}
       academicManagementEnabled={Boolean(project) && Boolean(academicPort)}
       subjectCount={subjectPort?.view?.configuredSubjects.length ?? 0} classCount={classPort?.classes.length ?? 0}
-      subjectManagerButtonRef={subjectTrigger} classManagerButtonRef={classTrigger} teachingEnabled={!!teaching} />
+      subjectManagerButtonRef={subjectTrigger} classManagerButtonRef={classTrigger} teachingEnabled={!!teaching}
+      accountExitBlocked={modalOpen || pending || Boolean(teaching?.busy && !teaching.recordOpen)}
+      onAccountSignOut={() => {
+        if (!account || modalOpen || pending) return
+        if (teaching?.recordOpen) teaching.requestNavigation(() => { void account.signOut() })
+        else if (!teaching?.busy) void account.signOut()
+      }} />
     <main className={`main-area ${sidebarCollapsed ? 'sidebar-is-collapsed' : ''}`}>
       <Topbar weekStart={weekStart} weekEndOffset={6}
         onWeekChange={(offset) => setWeekStart((current) => addDays(current, offset))}
