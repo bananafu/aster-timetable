@@ -1,3 +1,4 @@
+import { isV12StorageKey } from './v12Keys'
 import { inspectFormalRuntime } from '../formalRuntime'
 import { APP_DATA_V8_ACTIVATION_KEY, fingerprintV7Raw, V8_BOOTSTRAP_KEY,
   V8_TRANSACTION_KEY } from './activationV8'
@@ -26,7 +27,7 @@ function matchesEvidence(storage: ReadStorage, allowed: ReadonlySet<string>): bo
     const key = storage.key(index)
     if (key === null) throw new Error('storage-enumeration-failed')
     if ((key.startsWith('aster-timetable-') || key.startsWith('toki-v9-')
-      || key.startsWith('toki-v10-') || key.startsWith('toki-v11-')) && !allowed.has(key)) return false
+      || key.startsWith('toki-v10-') || key.startsWith('toki-v11-') || isV12StorageKey(key)) && !allowed.has(key)) return false
   }
   return true
 }

@@ -46,6 +46,76 @@ describe('opt-in account Preview', () => {
     expect(onAccountSignOut).not.toHaveBeenCalled()
   })
 
+  it.each([false, true])('keeps identity at the bottom, removes the workspace profile, and preserves project switching (collapsed: %s)', (collapsed) => {
+    const f = fixture()
+    const onProjectChange = vi.fn()
+    render(<PreviewAccountGate adapter={f.adapter}><Sidebar activePage="dashboard" onNavigate={vi.fn()}
+      open onOpen={vi.fn()} onClose={vi.fn()} storageStatus="saved"
+      projects={[{ id: 'a', name: '跨校教學專案' }, { id: 'b', name: 'Other project' }]} activeProjectId="a"
+      onProjectChange={onProjectChange} subjectCount={2} classCount={3}
+      collapsed={collapsed} onCollapsedChange={vi.fn()} /></PreviewAccountGate>)
+    f.emit({ ...teacher, photoURL: 'https://example.test/avatar.png' })
+    const trigger = screen.getByRole('button', { name: '帳戶' })
+    expect(trigger.closest('.sidebar-bottom')?.lastElementChild?.contains(trigger)).toBe(true)
+    expect(trigger.textContent).toBe('Teacher A')
+    expect(trigger.querySelector('img')?.getAttribute('src')).toBe('https://example.test/avatar.png')
+    expect(document.querySelector('.profile')).toBeNull()
+    expect(screen.queryByText('個人教師工作空間')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '切換專案' }))
+    fireEvent.click(screen.getByRole('menuitemradio', { name: /Other project/ }))
+    expect(onProjectChange).toHaveBeenCalledExactlyOnceWith('b')
+  })
+
+  it.each([false, true])('portals the account box outside sidebar overflow and repositions within viewport edges (collapsed: %s)', (collapsed) => {
+    const f = fixture()
+    let anchorLeft = 1000
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      return (this.classList.contains('preview-account-menu')
+        ? { left: 0, top: 0, width: 240, height: 160 }
+        : { left: anchorLeft, top: 750, width: 44, height: 44 }) as DOMRect
+    })
+    render(<PreviewAccountGate adapter={f.adapter}><Sidebar activePage="dashboard" onNavigate={vi.fn()}
+      open onOpen={vi.fn()} onClose={vi.fn()} storageStatus="saved"
+      projects={[]} activeProjectId={null} onProjectChange={vi.fn()} subjectCount={0} classCount={0}
+      collapsed={collapsed} onCollapsedChange={vi.fn()} /></PreviewAccountGate>)
+    f.emit(teacher)
+    const trigger = screen.getByRole('button', { name: '帳戶' })
+    trigger.closest<HTMLElement>('.sidebar')!.style.overflow = 'hidden'
+    fireEvent.click(trigger)
+    const menu = screen.getByRole('dialog', { name: '帳戶設定' })
+    expect(menu.parentElement).toBe(document.body)
+    expect(trigger.getAttribute('aria-controls')).toBe(menu.id)
+    expect(Number.parseFloat(menu.style.left) + 240).toBeLessThanOrEqual(window.innerWidth - 12)
+    expect(Number.parseFloat(menu.style.top) + 160).toBeLessThanOrEqual(window.innerHeight - 12)
+    anchorLeft = -40
+    fireEvent.resize(window)
+    expect(menu.style.left).toBe('12px')
+    expect(menu.style.maxHeight).toBe(`${window.innerHeight - 24}px`)
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.queryByRole('dialog', { name: '帳戶設定' })).toBeNull()
+    expect(document.activeElement).toBe(trigger)
+    fireEvent.click(trigger)
+    fireEvent.mouseDown(document.body)
+    expect(screen.queryByRole('dialog', { name: '帳戶設定' })).toBeNull()
+  })
+
+  it('retains the local-mode entry, configuration message, and portal cleanup', () => {
+    const f = fixture(false)
+    const mounted = render(<PreviewAccountGate adapter={f.adapter}><Sidebar activePage="dashboard" onNavigate={vi.fn()}
+      open onOpen={vi.fn()} onClose={vi.fn()} storageStatus="saved"
+      projects={[]} activeProjectId={null} onProjectChange={vi.fn()} subjectCount={0} classCount={0}
+      collapsed={false} onCollapsedChange={vi.fn()} /></PreviewAccountGate>)
+    f.emit(null)
+    fireEvent.click(screen.getByRole('button', { name: '使用本機模式' }))
+    expect(screen.getByRole('button', { name: '帳戶' }).textContent).toBe('本機模式')
+    fireEvent.click(screen.getByRole('button', { name: '帳戶' }))
+    expect(screen.getByText('目前使用本機模式')).toBeTruthy()
+    expect(screen.getByText('尚未設定 Firebase。')).toBeTruthy()
+    expect(screen.getByRole('button', { name: '使用 Google 帳戶登入' }).hasAttribute('disabled')).toBe(true)
+    mounted.unmount()
+    expect(screen.queryByRole('dialog', { name: '帳戶設定' })).toBeNull()
+  })
+
   it('shows Welcome first and persists the local-mode choice even with missing Firebase config', () => {
     const f = fixture(false)
     const first = mount(f.adapter)

@@ -1,3 +1,4 @@
+import { SubjectColorBadge } from './SubjectColorBadge'
 import { useEffect, useState, type CSSProperties, type DragEvent } from 'react'
 import { canDragScheduleLesson, createResolvedLessonDragIntent, type LessonDragIntent, type ScheduleDragUnit } from '../lib/lessonDrag'
 import { LessonDropTargets } from './LessonDropTargets'
@@ -62,12 +63,12 @@ function CourseItem({ lesson, onLessonClick, onOneOffClick, readOnly, onDragStar
   const label = readOnly
     ? `課程 ${lesson.subjectName}・${lesson.className}${status ? `・${status}` : ''}`
     : `${lesson.kind === 'one-off' ? '編輯單日課程' : '編輯'} ${lesson.subjectName}・${lesson.className}${cancelled ? '・已取消' : ''}`
-  return <button type="button" className={`overview-course ${cancelled ? 'is-cancelled' : ''}`} style={{ '--subject-color': lesson.subjectColor } as CSSProperties} aria-label={label} onClick={onClick} disabled={!onClick}
+  return <button type="button" className={`overview-course ${cancelled ? 'is-cancelled' : ''}`} style={{ '--school-color': lesson.schoolColor } as CSSProperties} aria-label={label} onClick={onClick} disabled={!onClick}
     draggable={Boolean(onDragStart)} onDragStart={onDragStart} onDragEnd={onDragEnd}
     onDragOver={onDrop ? (event) => event.preventDefault() : undefined}
     onDrop={onDrop ? (event) => { event.preventDefault(); event.stopPropagation(); onDrop() } : undefined}>
     <span className="overview-time">{lesson.startTime}–{lesson.endTime}</span>
-    <strong>{lesson.subjectName}</strong>
+    <SubjectColorBadge color={lesson.subjectColor}>{lesson.subjectName}</SubjectColorBadge>
     <span>{lesson.className}</span>
     {status && <em>{cancelled && <CheckCircle2 size={12} aria-hidden="true" />}{status}</em>}
   </button>

@@ -203,7 +203,7 @@ export function presentFormalSubjectManagementV9(document: AppDataV9,
   const teachingUnit = project && selected.teachingUnitId
     ? document.teachingUnits.find((item) => item.id === selected.teachingUnitId && item.projectId === project.id) ?? null
     : null
-  const subjects = timetable ? document.subjects.filter((item) => item.projectId === project!.id
+  const subjects = timetable ? document.subjects.filter((item) => !item.archivedAt && item.projectId === project!.id
     && item.timetableId === timetable.id).map(cloneSubject) : []
   const subjectIds = new Set(subjects.map((item) => item.id))
   const projectUnitIds = new Set(teachingUnits.map((item) => item.id))

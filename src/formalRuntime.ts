@@ -1,3 +1,8 @@
+import { hasV13Artifacts, isV13StorageKey } from './data/v13Keys'
+import { verifyV13Runtime } from './data/activationV13'
+import { hasV12Artifacts, isV12StorageKey } from './data/v12Keys'
+import { verifyV12Runtime } from './data/activationV12'
+import type { TeachingStoreV11 } from './data/v11PreviewFixture'
 import type { Dispatch, SetStateAction } from 'react'
 import { APP_DATA_V9_KEY, V9_ACTIVATION_KEY, V9_BACKUP_PREFIX, checkV9WriteEvidence,
   loadAppDataV9, type V9LoadStatus } from './data/storageV9'
@@ -18,6 +23,11 @@ export type FormalRuntimeDecision =
   | { runtime: 'v7'; v9Status: 'absent' }
   | { runtime: 'v9'; v9Status: 'active' }
   | { runtime: 'v10'; v9Status: 'active' }
+  | { runtime: 'v13'; v9Status: 'active' }
+  | { runtime: 'blocked-v13'; v9Status: 'invalid-or-incomplete' }
+  | { runtime: 'v12'; v9Status: 'active' }
+  | { runtime: 'upgrade-v11'; v9Status: 'active' }
+  | { runtime: 'blocked-v12'; v9Status: 'invalid-or-incomplete' }
   | { runtime: 'blocked-v10'; v9Status: Exclude<V10LoadStatus, 'absent' | 'active'> | 'orphan-evidence' }
   | { runtime: 'blocked-v11'; v9Status: V11LoadStatus | 'orphan-evidence' }
   | { runtime: 'blocked-v9'; v9Status: Exclude<V9LoadStatus, 'absent'>
@@ -53,6 +63,14 @@ export function hasActiveFormalV9Structure(storage: RuntimeStorage): boolean {
  */
 export async function inspectFormalRuntime(storage: RuntimeStorage): Promise<FormalRuntimeDecision> {
   try {
+    if (hasV13Artifacts(storage)) {
+      try { await verifyV13Runtime(storage as TeachingStoreV11); return { runtime: 'v13', v9Status: 'active' } }
+      catch { return { runtime: 'blocked-v13', v9Status: 'invalid-or-incomplete' } }
+    }
+    if (hasV12Artifacts(storage)) {
+      try { await verifyV12Runtime(storage as TeachingStoreV11); return { runtime: 'v12', v9Status: 'active' } }
+      catch { return { runtime: 'blocked-v12', v9Status: 'invalid-or-incomplete' } }
+    }
     let hasV11Artifact = storage.getItem(APP_DATA_V11_KEY) !== null
       || storage.getItem(V11_ACTIVATION_KEY) !== null
     for (let index = 0; index < storage.length; index += 1) {
@@ -61,7 +79,7 @@ export async function inspectFormalRuntime(storage: RuntimeStorage): Promise<For
     }
     if (hasV11Artifact) {
       const v11 = await checkV11Evidence(storage)
-      // R5-D-5B never mounts a V11 production Host or silently falls back to V10.
+      if (v11.status === 'active') return { runtime: 'upgrade-v11', v9Status: 'active' }
       return { runtime: 'blocked-v11', v9Status: v11.status === 'absent' ? 'orphan-evidence' : v11.status }
     }
     let hasV10Artifact = storage.getItem(APP_DATA_V10_KEY) !== null
@@ -98,7 +116,7 @@ export async function inspectFormalRuntime(storage: RuntimeStorage): Promise<For
 }
 
 export function isV9RuntimeStorageKey(key: string | null): boolean {
-  return key === null || key.startsWith(APP_DATA_V9_KEY) || key.startsWith(V9_BACKUP_PREFIX)
+  return key === null || isV13StorageKey(key) || isV12StorageKey(key) || key.startsWith(APP_DATA_V9_KEY) || key.startsWith(V9_BACKUP_PREFIX)
     || key.startsWith(APP_DATA_V10_KEY) || key.startsWith(V10_BACKUP_PREFIX)
     || key.startsWith(APP_DATA_V11_KEY) || key.startsWith(V11_BACKUP_PREFIX)
     || key.startsWith(V11_RESOLUTION_PREFIX)
@@ -124,6 +142,12 @@ export function useFormalV7AppController(): FormalV7AppController {
  * mount the Host or perform a write. Event deletion uses only the dedicated Host capability.
  */
 export type FormalV9HostPort = {
+  subjectPlanDeletion?: {
+    plans: Array<{ id: string; name?: string; projectId: string; timetableId: string; subjectId: string; relatedSubjectIds?: string[] }>
+    expectedRaw: string
+    archive?: (input: { projectId: string; timetableId: string; subjectId: string; expectedRaw: string; confirmed: true }) => Promise<void>
+    remove: (input: { projectId: string; timetableId: string; subjectId: string; expectedRaw: string; confirmed: true }) => Promise<void>
+  }
   configureCreatedSubjects?: boolean
   deleteAcademicResourceInternal?: (authorization: AcademicResourceDeleteAuthorizationV9) => Promise<V9PersistenceReceipt>
   document: V9Host['data']

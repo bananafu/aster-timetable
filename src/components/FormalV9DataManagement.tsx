@@ -2,7 +2,7 @@ import { useRef, useState, type ChangeEvent } from 'react'
 import { createVerifiedV9JsonDownload } from '../formalV9JsonTransfer'
 
 export type PreparedFormalJson = {
-  candidate: { fileName: string; identity: string; schemaVersion: 9 | 10 | 11;
+  candidate: { fileName: string; identity: string; schemaVersion: 9 | 10 | 11 | 12 | 13;
     summary: { projects: number; timetables: number; recurringLessons: number;
       oneOffLessons: number; events: number } }
   current: { projects: number; timetables: number; recurringLessons: number;
@@ -17,7 +17,7 @@ export type FormalJsonTransfer = {
 
 type Props = {
   transfer: FormalJsonTransfer
-  version?: 9 | 10 | 11
+  version?: 9 | 10 | 11 | 12 | 13
   disabled: boolean
   onImported: () => void
 }
@@ -42,7 +42,7 @@ export function FormalV9DataManagement({ transfer, disabled, onImported, version
       const snapshot = await transfer.exportVerified()
       const download = version === 9 ? createVerifiedV9JsonDownload(snapshot)
         : { blob: new Blob([snapshot.raw], { type: 'application/json' }),
-          fileName: `toki-v10-${new Date().toISOString().slice(0, 10)}.json` }
+          fileName: `toki-v${version}-${new Date().toISOString().slice(0, 10)}.json` }
       const url = URL.createObjectURL(download.blob)
       const anchor = document.createElement('a')
       anchor.href = url

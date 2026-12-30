@@ -1,3 +1,6 @@
+import { teachingErrorV11 } from '../teachingUIV11'
+import { createPortal } from 'react-dom'
+import { SubjectColorInput } from './TraditionalColorInput'
 import { useEffect, useMemo, useRef, useState, type Dispatch, type FormEvent, type ReactNode, type SetStateAction } from 'react'
 import { addClass, removeClass, updateClass, type ClassDraft } from '../data/academicSettingsV4'
 import { DEFAULT_SUBJECT_CATALOG, OPTIONAL_SUBJECT_CATALOG, type SubjectCatalogEntry } from '../data/defaultSubjects'
@@ -208,6 +211,7 @@ function ResourceManagerContent({ data, mode, storageStatus = 'saved', storagePe
   const { schoolId, unitId, showClassCreate, projectId } = session.view
   const [editor, setEditor] = useState<EditorSelection>(null)
   const [subjectQuery, setSubjectQuery] = useState('')
+
   const [subjectActionId, setSubjectActionId] = useState<string | null>(null)
   const managerContent = useRef<HTMLElement>(null)
   const editorTrigger = useRef<HTMLElement | null>(null)
@@ -444,7 +448,7 @@ function ResourceManagerContent({ data, mode, storageStatus = 'saved', storagePe
     {session.error && !(mode === 'subjects' && !editor && subjectActionId && (visibleSubjects.some((subject) => subject.id === subjectActionId) || visibleCatalogItems.some(({ item }) => item.existingSubjectIds.includes(subjectActionId)))) && <p className="form-error" role="alert">{session.error}</p>}
     {session.locked && storageStatus === 'saved' && <p role="status">{session.operation?.type === 'remove-subject-level' ? '正在儲存解除適用關係…' : '正在儲存資源變更，尚未確認持久化…'}</p>}
     {session.success && <p role="status">{session.success}</p>}
-    {storageControls && storageStatus !== 'saved' && <section aria-label="資源儲存復原"><p>以下復原操作會套用整份 AppData（所有專案、課表與資源），不是只處理目前這筆科目或班級。尚未提交的草稿仍會保留。</p><button type="button" onClick={() => { if (window.confirm('保留本頁整份 AppData 並寫入此裝置？此操作可能取代其他分頁版本；請先核對資料。')) storageControls.keepLocal() }}>保留本頁完整資料並重試儲存</button>{storageStatus === 'conflict' && storageControls.conflictSource === 'current' && <button type="button" onClick={() => { if (window.confirm('採用其他分頁的整份 AppData？本頁已提交但未寫入的變更將被取代；未提交草稿仍保留。')) session.adoptExternal(storageControls.acceptExternal) }}>採用其他分頁版本</button>}{storageControls.conflictSource === 'legacy' && <p>舊版分頁變更無法自動合併；請先關閉舊分頁並核對備份，再決定是否保留本頁 v7。</p>}</section>}
+    {storageControls && storageStatus !== 'saved' && <section aria-label="資源儲存復原"><p>以下復原操作會套用整份 AppData（所有專案、課表與資源），不是只處理目前這筆科目或班級。尚未提交的草稿仍會保留。</p><button type="button" className="primary-button" onClick={() => { if (window.confirm('保留本頁整份 AppData 並寫入此裝置？此操作可能取代其他分頁版本；請先核對資料。')) storageControls.keepLocal() }}>保留本頁完整資料並重試儲存</button>{storageStatus === 'conflict' && storageControls.conflictSource === 'current' && <button type="button" onClick={() => { if (window.confirm('採用其他分頁的整份 AppData？本頁已提交但未寫入的變更將被取代；未提交草稿仍保留。')) session.adoptExternal(storageControls.acceptExternal) }}>採用其他分頁版本</button>}{storageControls.conflictSource === 'legacy' && <p>舊版分頁變更無法自動合併；請先關閉舊分頁並核對備份，再決定是否保留本頁 v7。</p>}</section>}
   </section>
 }
 
@@ -563,6 +567,11 @@ function V9SubjectManagerContent({ subjectPort: port, readOnly = false, onOpenSe
   ui, dialogCopy = false }: V9SubjectProps & { ui: V9SubjectUiSession; dialogCopy?: boolean }) {
   const [editor, setEditor] = useState<EditorSelection>(null)
   const [subjectQuery, setSubjectQuery] = useState('')
+  const [planDeletion, setPlanDeletion] = useState<{ subject: Subject; expectedRaw: string; projectId: string; timetableId: string; names: string[] } | null>(null)
+  const [planDisposition, setPlanDisposition] = useState<'keep' | 'delete'>('keep')
+  const [planDeleteError, setPlanDeleteError] = useState('')
+  const [planDeleteBusy, setPlanDeleteBusy] = useState(false)
+  const [planDeleteSuccess, setPlanDeleteSuccess] = useState('')
   const [subjectActionId, setSubjectActionId] = useState<string | null>(null)
   const managerContent = useRef<HTMLElement>(null)
   const editorTrigger = useRef<HTMLElement | null>(null)
@@ -684,6 +693,11 @@ function V9SubjectManagerContent({ subjectPort: port, readOnly = false, onOpenSe
   }
   const deleteSubject = async (subject: Subject) => {
     setSubjectActionId(subject.id)
+    const related = port.subjectPlanDeletion?.plans.filter((o) => (o.subjectId === subject.id || o.relatedSubjectIds?.includes(subject.id)) && o.projectId === port.selection.projectId && o.timetableId === port.selection.timetableId) ?? []
+    if ((related.length || port.subjectPlanDeletion?.archive) && port.subjectPlanDeletion && port.selection.projectId && port.selection.timetableId) {
+      setPlanDeleteError(''); setPlanDeleteSuccess(''); setPlanDisposition('keep')
+      setPlanDeletion({ subject, expectedRaw: port.subjectPlanDeletion.expectedRaw, projectId: port.selection.projectId, timetableId: port.selection.timetableId, names: related.map((o) => o.name ?? '未命名課程計畫') }); return
+    }
     if (!window.confirm(`確定永久刪除目前教師科目「${subject.name}」？\n仍有${configurationCountLabel}、課程、歷史版本、異動、單日課程或教學進度引用時，系統會阻止刪除。`)) return
     const result = await finish(() => port.actions.delete(subject.id), selectedSubjectKey)
     if (result) setEditor(null)
@@ -834,6 +848,35 @@ function V9SubjectManagerContent({ subjectPort: port, readOnly = false, onOpenSe
     {ui.error && !subjectActionId && <p className="form-error" role="alert">{ui.error}</p>}
     {ui.locked && <p role="status">正在儲存科目變更，尚未確認 Host receipt…</p>}
     {ui.success && <p role="status">{ui.success}</p>}
+    {planDeleteSuccess && <p role="status">{planDeleteSuccess}</p>}
+    {planDeletion && createPortal(<Modal trapFocus className="subject-plans-delete-modal" title="刪除科目與課程計畫" onClose={() => { if (!planDeleteBusy) setPlanDeletion(null) }}>
+      <div className="form-grid"><p className="full">處理科目「{planDeletion.subject.name}」及以下課程計畫：</p>
+        <ul className="full">{planDeletion.names.map((name, index) => <li key={index}>{name}</li>)}</ul>
+        {port.subjectPlanDeletion?.archive ? <>
+          <label className="checkbox-row full"><input type="radio" name="subject-plan-disposition" checked={planDisposition === 'keep'} disabled={planDeleteBusy} onChange={() => setPlanDisposition('keep')} />保留課程計畫</label>
+          <label className="checkbox-row full"><input type="radio" name="subject-plan-disposition" checked={planDisposition === 'delete'} disabled={planDeleteBusy} onChange={() => setPlanDisposition('delete')} />一併刪除課程計畫</label>
+          <p className="full">保留計畫時會封存科目，保留原始名稱、顏色及歷史引用；計畫內容仍可在學期課程計畫管理中編輯及重新關聯。有效課程或異動引用仍會阻擋封存，不會刪除歷史紀錄。</p>
+        </> : <p className="full">保留計畫需要保留有效的科目引用；目前 V12 不支援永久刪除科目後保留計畫。可取消刪除，原資料完整保留。</p>}
+        <p className="full">一併刪除僅限沒有班級配置、教學或歷史引用的計畫；科目仍有學制配置、課程或歷史引用時會阻擋。會先建立完整保護備份。</p>
+        {planDeleteError && <p className="full form-error" role="alert">{planDeleteError}</p>}
+        <div className="full form-actions"><button type="button" disabled={planDeleteBusy} onClick={() => setPlanDeletion(null)}>取消</button>
+          {!port.subjectPlanDeletion?.archive && <button type="button" disabled={planDeleteBusy} onClick={() => setPlanDeleteError('目前 V12 無法在永久刪除科目的同時保留有效計畫引用；本次未變更任何資料。')}>保留課程計畫</button>}
+          <button type="button" className="danger-primary" disabled={planDeleteBusy || !editable} onClick={() => { void (async () => {
+            if (planDeleteBusy || !port.subjectPlanDeletion) return
+            if (port.selection.projectId !== planDeletion.projectId || port.selection.timetableId !== planDeletion.timetableId) { setPlanDeleteError('教師課表已變更，請取消後重新操作。'); return }
+            setPlanDeleteBusy(true); setPlanDeleteError('')
+            try {
+              const input = { projectId: planDeletion.projectId, timetableId: planDeletion.timetableId, subjectId: planDeletion.subject.id, expectedRaw: planDeletion.expectedRaw, confirmed: true as const }
+              if (port.subjectPlanDeletion.archive && planDisposition === 'keep') await port.subjectPlanDeletion.archive(input)
+              else await port.subjectPlanDeletion.remove(input)
+              ui.clear(selectedSubjectKey); setPlanDeletion(null); setEditor(null)
+              setPlanDeleteSuccess(port.subjectPlanDeletion.archive && planDisposition === 'keep' ? '已封存科目並保留課程計畫與歷史紀錄。' : '已刪除並儲存科目與未引用課程計畫。')
+            }
+            catch (e) { setPlanDeleteError(e instanceof Error && /[\u3400-\u9fff]/.test(e.message) ? e.message : e instanceof Error && /Subject/.test(e.message) ? '科目仍有學制配置、課程或歷史引用，不能刪除；全部資料已保留。' : teachingErrorV11(e)) }
+            finally { setPlanDeleteBusy(false) }
+          })() }}>{port.subjectPlanDeletion?.archive ? '確認刪除科目' : '一併刪除課程計畫'}</button></div>
+      </div>
+    </Modal>, document.body)}
   </section>
 }
 
@@ -920,7 +963,7 @@ function V9ClassManagerDialog(props: V9ClassProps & { onClose: () => void }) {
     }
   }, [])
   const dialogUi = { ...ui, error: classDialogMessage(ui.error), success: classDialogMessage(ui.success) }
-  return <Modal title="管理班級" subtitle="班級屬於所選專案與學制，不屬於教師課表。"
+  return <Modal title="管理班級" subtitle={props.classPort.view?.teacherOwned ? "班級屬於目前教師課表，各學校與學制分開管理。" : "班級屬於所選專案與學制，不屬於教師課表。"}
     onClose={() => ui.requestTransition(props.onClose)}>
     <div className="resource-manager-dialog">
       <div ref={content} className="resource-manager-scroll">
@@ -961,7 +1004,7 @@ function V9ClassManagerContent({ classPort: port, readOnly = false, onOpenSettin
   const editable = !readOnly && port.writable && !port.pending && Boolean(view?.project && unit)
   const unavailableReason = readOnly ? '目前為唯讀狀態，不能修改班級。'
     : view?.actions.create.reason ?? null
-  const scopeKey = `${port.selection.projectId ?? ''}:${port.selection.teachingUnitId ?? ''}`
+  const scopeKey = `${port.selection.projectId ?? ''}:${view?.teacherOwned ? (port.selection.timetableId ?? '') + ':' : ''}${port.selection.teachingUnitId ?? ''}`
   const createKey = `class-create:${scopeKey}`
   const emptyDraft = emptyClassDraft(unit ?? undefined)
   const newClass = ui.draft(createKey, emptyDraft)
@@ -1068,7 +1111,7 @@ function V9ClassManagerContent({ classPort: port, readOnly = false, onOpenSettin
 
     {unit && !editorId && <section className="resource-browser" aria-label="班級清單">
       <ResourceBrowserHeading title="班級"
-        description="班級屬於目前專案與學制，不受教師課表篩選影響。"
+        description={view?.teacherOwned ? "班級屬於目前教師課表與學制。" : "班級屬於目前專案與學制，不受教師課表篩選影響。"}
         dirtyCount={dirtyCount}
         action={<button type="button" className="resource-add-button class-create-trigger"
           aria-expanded={showCreate} aria-controls="inline-class-create" disabled={!editable}
@@ -1212,7 +1255,7 @@ function ClassRoomField({ id, prefix, room, disabled, onChange }: { id: string; 
 }
 
 function SubjectFields({ draft, prefix, disabled, onChange }: { draft: SubjectDraft; prefix: string; disabled: boolean; onChange: (draft: SubjectDraft) => void }) {
-  return <><label>名稱<input aria-label={`${prefix}名稱`} value={draft.name} onChange={(event) => onChange({ ...draft, name: event.target.value })} disabled={disabled} required /></label><label>簡稱<input aria-label={`${prefix}簡稱`} value={draft.shortName} onChange={(event) => onChange({ ...draft, shortName: event.target.value })} disabled={disabled} required /></label><label>顏色<input aria-label={`${prefix}顏色`} type="color" value={draft.color} onChange={(event) => onChange({ ...draft, color: event.target.value })} disabled={disabled} /></label><fieldset><legend>適用學制</legend>{SCHOOL_LEVELS.map((level) => <label key={level}><input type="checkbox" checked={draft.applicableSchoolLevels.includes(level)} disabled={disabled} onChange={(event) => onChange({ ...draft, applicableSchoolLevels: event.target.checked ? [...draft.applicableSchoolLevels, level] : draft.applicableSchoolLevels.filter((item) => item !== level) })} />{levelLabel[level]}</label>)}</fieldset></>
+  return <><label>名稱<input aria-label={`${prefix}名稱`} value={draft.name} onChange={(event) => onChange({ ...draft, name: event.target.value })} disabled={disabled} required /></label><label>簡稱<input aria-label={`${prefix}簡稱`} value={draft.shortName} onChange={(event) => onChange({ ...draft, shortName: event.target.value })} disabled={disabled} required /></label><label>顏色<SubjectColorInput aria-label={`${prefix}顏色`} value={draft.color} onChange={(event) => onChange({ ...draft, color: event.target.value })} disabled={disabled} /></label><fieldset><legend>適用學制</legend>{SCHOOL_LEVELS.map((level) => <label key={level}><input type="checkbox" checked={draft.applicableSchoolLevels.includes(level)} disabled={disabled} onChange={(event) => onChange({ ...draft, applicableSchoolLevels: event.target.checked ? [...draft.applicableSchoolLevels, level] : draft.applicableSchoolLevels.filter((item) => item !== level) })} />{levelLabel[level]}</label>)}</fieldset></>
 }
 
 function SubjectEditor({ subject, editable, data, session, schoolLevel, canConfirmRemoval, onRemoveLevel }: { subject: Subject; editable: boolean; data: AppDataV4; session: ResourceManagementSession; schoolLevel: SchoolLevel; canConfirmRemoval: boolean; onRemoveLevel: (subject: Subject, level: SchoolLevel) => void }) {

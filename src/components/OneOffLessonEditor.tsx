@@ -1,3 +1,4 @@
+import { classInTimetable } from '../data/classScopeV12'
 import { useState, type FormEvent } from 'react'
 import { getOneOffLessonConflicts, OneOffConflictError, type OneOffLessonDraft } from '../data/oneOffLessonsV7'
 import { findProjectSubject, selectProjectSubjectsForLevel } from '../data/subjectSelectorsV8'
@@ -95,7 +96,7 @@ export function OneOffLessonEditor({ data, projectId, timetableId, oneOffLessonI
   const schools = data.schools.filter((item) => item.projectId === projectId)
   const units = data.teachingUnits.filter((item) => item.projectId === projectId && item.schoolId === schoolId)
   const unit = units.find((item) => item.id === teachingUnitId)
-  const classes = data.classes.filter((item) => item.projectId === projectId && item.teachingUnitId === teachingUnitId)
+  const classes = data.classes.filter((item) => item.projectId === projectId && item.teachingUnitId === teachingUnitId && classInTimetable(data, item, timetableId))
   const eligibleSubjects = selectProjectSubjectsForLevel(data, projectId, unit?.schoolLevel)
   const configuredSubjectIds = persistencePort?.configuredSubjectIds[teachingUnitId]
   const subjects = configuredSubjectIds === undefined ? eligibleSubjects

@@ -1,7 +1,7 @@
 import { X } from 'lucide-react'
 import { useEffect, useRef, type ReactNode } from 'react'
 
-export function Modal({ title, subtitle, children, onClose, trapFocus = false }: { title: string; subtitle?: string; children: ReactNode; onClose: () => void; trapFocus?: boolean }) {
+export function Modal({ title, subtitle, children, onClose, trapFocus = false, className = '' }: { title: string; subtitle?: string; children: ReactNode; onClose: () => void; trapFocus?: boolean; className?: string }) {
   const dialogRef = useRef<HTMLElement>(null)
   const closeRef = useRef(onClose)
   closeRef.current = onClose
@@ -25,7 +25,7 @@ export function Modal({ title, subtitle, children, onClose, trapFocus = false }:
   }, [trapFocus])
   return (
     <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}>
-      <section ref={dialogRef} className="modal" role="dialog" aria-modal="true" aria-label={title}>
+      <section ref={dialogRef} className={className ? `modal ${className}` : 'modal'} role="dialog" aria-modal="true" aria-label={title}>
         <header><div><h2>{title}</h2>{subtitle && <p>{subtitle}</p>}</div><button type="button" className="icon-button" aria-label="關閉對話框" onClick={onClose}><X size={20} /></button></header>
         {children}
       </section>

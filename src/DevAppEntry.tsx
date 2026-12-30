@@ -1,8 +1,14 @@
+import { V13RuntimeBoundary } from './V13RuntimeBoundary'
+import { V12RuntimeBoundary } from './V12RuntimeBoundary'
+import { TeachingRuntimeWorkspace } from './TeachingRuntimeWorkspace'
+import { initializeV13Space } from './data/activationV13'
+import { AccountDataPreview } from './auth/AccountDataPreview'
+import type { TeachingStoreV11 } from './data/v11PreviewFixture'
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import App from './App'
 import { FormalV9RecoveryPage } from './components/FormalV9RecoveryPage'
 import { Modal } from './components/Modal'
-import { initializeFreshV9, preflightFreshV9, type FreshV9Failure } from './data/initializeFreshV9'
+import { preflightFreshV9 } from './data/initializeFreshV9'
 import { TOKI_LEGACY_DATA_KEYS } from './data/storageV8'
 import { FormalV9Composition } from './FormalV9Composition'
 import { FormalV10Composition, FormalV10Recovery } from './FormalV10Composition'
@@ -11,6 +17,8 @@ import { createFormalV9RecoveryCoordinator, type FormalV9RecoveryActionResult,
 import { hasActiveFormalV9Structure, inspectFormalRuntime, isV9RuntimeStorageKey,
   type FormalRuntimeDecision } from './formalRuntime'
 
+const Upgrade13Preview = import.meta.env.DEV ? lazy(() => import('./V13UpgradePreview').then((module) => ({ default: module.V13UpgradePreview }))) : null
+const UpgradePreview = import.meta.env.DEV ? lazy(() => import('./V12UpgradePreview').then((module) => ({ default: module.V12UpgradePreview }))) : null
 const LocalPreview = import.meta.env.DEV
   ? lazy(() => import('./V9LocalPreview').then((module) => ({ default: module.V9LocalPreview }))) : null
 const TeachingPreview = import.meta.env.DEV
@@ -30,7 +38,7 @@ const blocked = (): FormalEntryState => ({ kind: 'runtime',
   decision: { runtime: 'blocked-v9', v9Status: 'unknown-evidence' } })
 
 /** The existing V7 App may mount only for its recognized legacy data keys. */
-function hasOnlyLegacyEvidence(storage: Storage): boolean {
+function hasOnlyLegacyEvidence(storage: TeachingStoreV11): boolean {
   try {
     const legacy = new Set<string>(TOKI_LEGACY_DATA_KEYS)
     if (![...legacy].some((key) => storage.getItem(key) !== null)) return false
@@ -43,15 +51,13 @@ function hasOnlyLegacyEvidence(storage: Storage): boolean {
   } catch { return false }
 }
 
-function freshError(code: FreshV9Failure): string {
-  if (code === 'existing-evidence' || code === 'source-changed') return '資料狀態已變更，無法建立空白工作環境。'
-  if (code === 'read-error') return '無法讀取儲存資料，初始化已停止。'
-  if (code === 'lock-unavailable') return '無法取得資料鎖，初始化已停止。'
-  if (code === 'backup-failed' || code === 'digest-failed') return '備份驗證失敗，初始化已停止。'
-  if (code === 'preparing-failed') return '初始化狀態寫入失敗，工作環境未啟用。'
-  if (code === 'document-failed') return '工作環境寫入失敗，初始化未完成。'
-  if (code === 'active-failed') return '正式啟用驗證失敗，工作環境未啟用。'
-  if (code === 'invalid-candidate') return '空白工作環境驗證失敗，初始化已停止。'
+function freshV12Error(cause: unknown) {
+  const code = cause instanceof Error ? cause.message : ''
+  if (/existing|conflict|source/.test(code)) return '資料狀態已變更，無法建立空白工作環境。'
+  if (/lock/.test(code)) return '無法取得資料鎖，初始化已停止。'
+  if (/backup/.test(code)) return '備份驗證失敗，初始化已停止。'
+  if (/candidate/.test(code)) return '工作環境寫入失敗，初始化未完成。'
+  if (/activation|receipt/.test(code)) return '正式啟用驗證失敗，工作環境未啟用。'
   return '初始化驗證失敗，工作環境未啟用。'
 }
 
@@ -72,13 +78,13 @@ export function selectDevRuntimeEntry(development: boolean, hostname: string, se
   return runtimes.length === 1 && runtimes[0] === 'formal' ? 'formal' : 'preview'
 }
 
-export function FormalAppEntry() {
+export function FormalAppEntry({ store = localStorage }: { store?: TeachingStoreV11 }) {
   const [state, setState] = useState<FormalEntryState>({ kind: 'checking' })
   const stateRef = useRef(state)
   const pendingRef = useRef(false)
   const refreshEpochRef = useRef(0)
   const coordinatorRef = useRef<ReturnType<typeof createFormalV9RecoveryCoordinator> | null>(null)
-  if (!coordinatorRef.current) coordinatorRef.current = createFormalV9RecoveryCoordinator(localStorage)
+  if (!coordinatorRef.current) coordinatorRef.current = createFormalV9RecoveryCoordinator(store)
   const coordinator = coordinatorRef.current
   stateRef.current = state
   const commitRef = useRef<(next: FormalEntryState) => void>(() => undefined)
@@ -93,18 +99,18 @@ export function FormalAppEntry() {
     commitRef.current = commit
     const inspectInitial = async () => {
       const currentGeneration = ++generation
-      const preflight = preflightFreshV9(localStorage)
+      const preflight = preflightFreshV9(store)
       if (preflight.eligible) {
         if (mounted && currentGeneration === generation) commit({ kind: 'fresh', pending: false, error: null })
         return
       }
-      const next = preflight.issue === 'read-error' ? null : await inspectFormalRuntime(localStorage)
-      if (next?.runtime === 'v10' || next?.runtime === 'blocked-v10'
-        || next?.runtime === 'blocked-v11') {
+      const next = preflight.issue === 'read-error' ? null : await inspectFormalRuntime(store)
+      if (next?.runtime === 'v13' || next?.runtime === 'blocked-v13' || next?.runtime === 'v10' || next?.runtime === 'blocked-v10'
+        || next?.runtime === 'blocked-v11' || next?.runtime === 'upgrade-v11' || next?.runtime === 'v12' || next?.runtime === 'blocked-v12') {
         if (mounted && currentGeneration === generation) commit({ kind: 'runtime', decision: next })
         return
       }
-      if (next?.runtime === 'v7' && hasOnlyLegacyEvidence(localStorage)) {
+      if (next?.runtime === 'v7' && hasOnlyLegacyEvidence(store)) {
         if (mounted && currentGeneration === generation) commit({ kind: 'runtime', decision: next })
         return
       }
@@ -121,7 +127,7 @@ export function FormalAppEntry() {
       if (current.kind === 'cancelled') return
       if (current.kind === 'fresh') {
         if (event.key !== null && !event.key.startsWith('aster-timetable-')
-          && !event.key.startsWith('toki-v9-') && !event.key.startsWith('toki-v11-')) return
+          && !event.key.startsWith('toki-v9-') && !event.key.startsWith('toki-v11-') && !event.key.startsWith('toki-v12-') && !event.key.startsWith('toki-v13-')) return
         generation += 1
         commit(blocked())
         return
@@ -130,13 +136,13 @@ export function FormalAppEntry() {
         if (event.key !== null && !isV9RuntimeStorageKey(event.key)
           && (TOKI_LEGACY_DATA_KEYS as readonly string[]).includes(event.key)) return
         if (event.key !== null && !event.key.startsWith('aster-timetable-')
-          && !event.key.startsWith('toki-v9-') && !event.key.startsWith('toki-v11-')) return
+          && !event.key.startsWith('toki-v9-') && !event.key.startsWith('toki-v11-') && !event.key.startsWith('toki-v12-') && !event.key.startsWith('toki-v13-')) return
         generation += 1
         commit(blocked())
         return
       }
       if (event.key !== null && !event.key.startsWith('aster-timetable-')
-        && !event.key.startsWith('toki-v9-') && !event.key.startsWith('toki-v11-')) return
+        && !event.key.startsWith('toki-v9-') && !event.key.startsWith('toki-v11-') && !event.key.startsWith('toki-v12-') && !event.key.startsWith('toki-v13-')) return
       refreshEpochRef.current += 1
       generation += 1
       if (current.kind === 'recovery') {
@@ -146,13 +152,16 @@ export function FormalAppEntry() {
         return
       }
       if (current.kind === 'runtime' && current.decision.runtime === 'v9') {
+        if (event.key?.startsWith('aster-timetable-data-v13') || event.key?.startsWith('toki-v13-')) {
+          commit({ kind: 'runtime', decision: { runtime: 'blocked-v13', v9Status: 'invalid-or-incomplete' } }); return
+        }
         if (event.key === null || event.key?.startsWith('aster-timetable-data-v10')
           || event.key?.startsWith('toki-v10-evidence:') || event.key?.startsWith('aster-timetable-data-v11')
-          || event.key?.startsWith('toki-v11-evidence:')) {
+          || event.key?.startsWith('toki-v11-evidence:') || event.key?.startsWith('aster-timetable-data-v12') || event.key?.startsWith('toki-v12-')) {
           commit({ kind: 'runtime', decision: { runtime: 'blocked-v10', v9Status: 'incomplete' } })
           return
         }
-        if (isV9RuntimeStorageKey(event.key) && !hasActiveFormalV9Structure(localStorage)) {
+        if (isV9RuntimeStorageKey(event.key) && !hasActiveFormalV9Structure(store)) {
           commit({ kind: 'runtime', decision: { runtime: 'blocked-v9', v9Status: 'invalid-evidence' } })
         }
         return
@@ -162,7 +171,7 @@ export function FormalAppEntry() {
     }
     window.addEventListener('storage', inspect)
     return () => { mounted = false; generation += 1; window.removeEventListener('storage', inspect) }
-  }, [coordinator])
+  }, [coordinator, store])
   const cancelFresh = () => {
     if (!pendingRef.current) commitRef.current({ kind: 'cancelled' })
   }
@@ -171,19 +180,17 @@ export function FormalAppEntry() {
     pendingRef.current = true
     commitRef.current({ kind: 'fresh', pending: true, error: null })
     try {
-      const result = await initializeFreshV9(localStorage,
-        { attemptId: crypto.randomUUID(), createdAt: new Date().toISOString() })
+      if (!preflightFreshV9(store).eligible) throw new Error('existing-source-evidence')
+      await initializeV13Space(store, true)
       if (stateRef.current.kind !== 'fresh') return
-      if (!result.ok) {
-        commitRef.current({ kind: 'fresh', pending: false, error: freshError(result.code) })
-        return
-      }
-      const verified = await inspectFormalRuntime(localStorage)
-      if (stateRef.current.kind === 'fresh') commitRef.current({ kind: 'runtime', decision: verified.runtime === 'v9'
-        ? verified : { runtime: 'blocked-v9', v9Status: 'invalid-evidence' } })
-    } catch {
+      const verified = await inspectFormalRuntime(store)
+      if (verified.runtime !== 'v13') throw new Error('activation-unverified')
+      const final = await inspectFormalRuntime(store)
+      if (final.runtime !== 'v13') throw new Error('activation-unverified')
+      if (stateRef.current.kind === 'fresh') commitRef.current({ kind: 'runtime', decision: final })
+    } catch (cause) {
       if (stateRef.current.kind === 'fresh') commitRef.current({ kind: 'fresh', pending: false,
-        error: '初始化驗證失敗，工作環境未啟用。' })
+        error: freshV12Error(cause) })
     } finally { pendingRef.current = false }
   }
   const handleRecoveryResult = async (result: FormalV9RecoveryActionResult) => {
@@ -205,14 +212,13 @@ export function FormalAppEntry() {
   if (state.kind === 'runtime' && state.decision.runtime === 'v7') return <App />
   if (state.kind === 'runtime' && state.decision.runtime === 'v9') return <FormalV9Composition />
   if (state.kind === 'runtime' && state.decision.runtime === 'v10') return <FormalV10Composition />
-  if (state.kind === 'runtime' && state.decision.runtime === 'blocked-v11') return <main role="alert">
-    <h1>Toki 資料安全檢查</h1>
-    <p>偵測到 V11 資料或未完成的升版證據。正式 V11 尚未啟用，已停止舊版寫入。</p>
-    <p>狀態：{state.decision.v9Status}。請保留本機資料並進行復原檢查。</p>
-  </main>
+  if (state.kind === 'runtime' && ['v13', 'blocked-v13'].includes(state.decision.runtime)) return <V13RuntimeBoundary store={store}>{(target) => <TeachingRuntimeWorkspace store={target} />}</V13RuntimeBoundary>
+  if (state.kind === 'runtime' && ['v12', 'upgrade-v11', 'blocked-v11', 'blocked-v12'].includes(state.decision.runtime)) return <V12RuntimeBoundary store={store} nextVersion>
+    {(target) => <TeachingRuntimeWorkspace store={target} />}
+  </V12RuntimeBoundary>
   if (state.kind === 'runtime' && state.decision.runtime === 'blocked-v10') return <FormalV10Recovery
     onRecovered={async () => {
-      const checked = await inspectFormalRuntime(localStorage)
+      const checked = await inspectFormalRuntime(store)
       if (checked.runtime !== 'v10' || stateRef.current.kind !== 'runtime'
         || stateRef.current.decision.runtime !== 'blocked-v10') return false
       commitRef.current({ kind: 'runtime', decision: checked })
@@ -234,7 +240,15 @@ export function FormalAppEntry() {
 }
 
 /** The production entry never offers or renders the development-only runtime. */
+export function FormalAccountRuntime() {
+  return <AccountDataPreview enableV12>{(store) => <V12RuntimeBoundary store={store} nextVersion>{(target) => <TeachingRuntimeWorkspace store={target} />}</V12RuntimeBoundary>}</AccountDataPreview>
+}
+
 export function DevAppEntry() {
+  const query = new URLSearchParams(window.location.search)
+  if (query.getAll('runtime').length === 1 && query.get('runtime') === 'formal' && query.getAll('account-runtime').length === 1 && query.get('account-runtime') === '1') return <FormalAccountRuntime />
+  if (Upgrade13Preview && isLocalV9PreviewHost(import.meta.env.DEV, window.location.hostname) && query.getAll('runtime').length === 1 && ['v13-upgrade-preview', 'v13-ready-preview', 'v13-subject-preview'].includes(query.get('runtime') ?? '')) return <Suspense fallback={null}><Upgrade13Preview /></Suspense>
+  if (UpgradePreview && isLocalV9PreviewHost(import.meta.env.DEV, window.location.hostname) && query.getAll('runtime').length === 1 && ['v12-upgrade-preview', 'v12-ready-preview'].includes(query.get('runtime') ?? '')) return <Suspense fallback={null}><UpgradePreview /></Suspense>
   if (TeachingPreview && isLocalV9PreviewHost(import.meta.env.DEV, window.location.hostname)
     && new URLSearchParams(window.location.search).getAll('runtime').length === 1
     && new URLSearchParams(window.location.search).get('runtime') === 'v11-preview') {

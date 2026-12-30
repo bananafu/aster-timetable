@@ -1,3 +1,7 @@
+import { safeV13Ordinary, noArchivedWritesV13, isSafeRelinkV13, isSafeArchiveV13 } from './subjectPlansV13'
+import { isSafeOutlineSubjectChangeV12, isSafeSubjectPlansDeletionV12 } from './subjectPlansV12'
+import { assertNoV12Writer, isV12StorageKey } from './v12Keys'
+import { isSafeOutlineDeletionV11 } from './outlineDeletionV11'
 import { fingerprintV7Raw } from './activationV8'
 import { migrateV10ToV11Candidate } from './migrateV10ToV11'
 import { migrateV9ToV10Candidate } from './migrateV9ToV10'
@@ -5,15 +9,15 @@ import { APP_DATA_V9_KEY, V9_ACTIVATION_KEY, createEmptyAppDataV9 } from './stor
 import { APP_DATA_V10_KEY, V10_ACTIVATION_KEY } from './v10Keys'
 import { checkV10Evidence } from './storageV10'
 import { APP_DATA_V11_KEY, V11_ACTIVATION_KEY, V11_BACKUP_PREFIX, V11_RESOLUTION_PREFIX } from './v11Keys'
-import { isCompatibleAppDataV11, isSafeAppDataV11Update } from './validators/v11'
-import { withV8StorageLock } from './v8Coordination'
+import { isCompatibleTeachingData, isSafeAppDataV11Update } from './validators/v11'
+import { withV11StorageLock, v11StorageScope } from './v11StorageScope'
 import type { AppDataV11 } from '../types/v11'
 import { isSafeManagementV11, managementOperationsV11, type V11ManagementOperation } from './managementV11'
 
 export { APP_DATA_V11_KEY, V11_ACTIVATION_KEY, V11_BACKUP_PREFIX, V11_RESOLUTION_PREFIX } from './v11Keys'
 type Digest = `sha256:${string}`
 type Store = Pick<Storage, 'getItem' | 'setItem' | 'removeItem' | 'key' | 'length'>
-export type V11Operation = 'migration' | 'fresh' | 'ordinary-update' | 'delete-teaching-session'
+export type V11Operation = 'migration' | 'fresh' | 'ordinary-update' | 'delete-teaching-session' | 'delete-course-outline' | 'change-outline-subject' | 'delete-subject-outlines' | 'relink-outline-subject' | 'archive-subject'
   | 'import-json' | 'restore' | V11ManagementOperation
 export interface V11Evidence {
   kind: 'v11-transaction-evidence'
@@ -71,13 +75,25 @@ const iso = (v: unknown): v is string => typeof v === 'string'
   && !Number.isNaN(Date.parse(v)) && new Date(v).toISOString() === v
 const exactKeys = (v: Record<string, unknown>, keys: string[]) =>
   Object.keys(v).length === keys.length && Object.keys(v).every((key) => keys.includes(key))
-const operations: V11Operation[] = ['migration', 'fresh', 'ordinary-update', 'delete-teaching-session', 'import-json', 'restore', ...managementOperationsV11]
+const operations: V11Operation[] = ['migration', 'fresh', 'ordinary-update', 'delete-teaching-session', 'delete-course-outline', 'change-outline-subject', 'delete-subject-outlines', 'relink-outline-subject', 'archive-subject', 'import-json', 'restore', ...managementOperationsV11]
 
-export function parseAppDataV11Raw(raw: string): AppDataV11 {
+export function parseTeachingDataRaw(raw: string): AppDataV11 {
   let value: unknown
   try { value = JSON.parse(raw) } catch { throw new V11PersistenceError('invalid-document') }
-  if (!isCompatibleAppDataV11(value)) throw new V11PersistenceError('invalid-document')
+  if (!isCompatibleTeachingData(value)) throw new V11PersistenceError('invalid-document')
   return value
+}
+/** A storage scope pins the canonical document version, including Recovery candidates. */
+export function parseScopedTeachingDataRaw(storage: object, raw: string): AppDataV11 {
+  const data = parseTeachingDataRaw(raw)
+  if (data.schemaVersion !== (v11StorageScope(storage)?.documentVersion ?? 11)) throw new V11PersistenceError('wrong-document-version')
+  return data
+}
+/** Strict legacy reader; shared Host internals use the version-dispatched parser. */
+export function parseAppDataV11Raw(raw: string): AppDataV11 {
+  const data = parseTeachingDataRaw(raw)
+  if (data.schemaVersion !== 11) throw new V11PersistenceError('invalid-document')
+  return data
 }
 export function parseV11ActivationRaw(raw: string): V11Activation {
   let value: unknown
@@ -126,7 +142,10 @@ export function loadAppDataV11(storage: Pick<Storage, 'getItem'>): V11LoadResult
   try { meta = parseV11ActivationRaw(metadataRaw) } catch { return result('corrupt') }
   if (meta.status === 'aborted') return result('aborted', null, meta)
   if (meta.status !== 'active' || raw === null) return result('incomplete', null, meta)
-  try { return result('active', parseAppDataV11Raw(raw), meta) }
+  try {
+    const document = parseScopedTeachingDataRaw(storage, raw)
+    return result('active', document, meta)
+  }
   catch { return result('corrupt', null, meta) }
 }
 
@@ -154,7 +173,7 @@ export async function checkV11Evidence(storage: Pick<Storage, 'getItem' | 'key' 
       }
       for (let index = 0; index < storage.length; index++) {
         const key = storage.key(index)
-        if (key && (key.startsWith('aster-timetable-') && key !== APP_DATA_V11_KEY
+        if (key && !isV12StorageKey(key) && (key.startsWith('aster-timetable-') && key !== APP_DATA_V11_KEY
           && key !== V11_ACTIVATION_KEY || key.startsWith('toki-v') && !key.startsWith('toki-v11-'))) {
           return { ...loaded, status: 'source-changed' }
         }
@@ -283,7 +302,8 @@ export async function preflightV11Migration(storage: Pick<Storage, 'getItem' | '
 
 /** Explicit fixture-only activation API; never called from the production Runtime Gate. */
 export async function activateV11FromV10(storage: Store, preflight: V11MigrationPreflight): Promise<V11Receipt> {
-  return withV8StorageLock(async () => {
+  return withV11StorageLock(storage, async () => {
+    if ((v11StorageScope(storage)?.documentVersion ?? 11) === 11) assertNoV12Writer(storage)
     const existing = await checkV11Evidence(storage)
     if (existing.status === 'active' && existing.raw && existing.metadata) {
       const sourceDigest = await fingerprintV7Raw(preflight.sourceRaw)
@@ -309,20 +329,22 @@ export async function activateV11FromV10(storage: Store, preflight: V11Migration
 
 /** Fresh initialization is allowed only when all older keys and evidence are absent. */
 export async function initializeFreshV11(storage: Store): Promise<V11Receipt> {
-  return withV8StorageLock(async () => {
+  return withV11StorageLock(storage, async () => {
+    if ((v11StorageScope(storage)?.documentVersion ?? 11) === 11) assertNoV12Writer(storage)
     if (loadAppDataV11(storage).status !== 'absent' || anyAppEvidence(storage)
       || storage.getItem(APP_DATA_V9_KEY) !== null || storage.getItem(V9_ACTIVATION_KEY) !== null
       || storage.getItem(APP_DATA_V10_KEY) !== null || storage.getItem(V10_ACTIVATION_KEY) !== null) {
       throw new V11PersistenceError('existing-source-evidence')
     }
-    const nextRaw = JSON.stringify(migrateV10ToV11Candidate(migrateV9ToV10Candidate(createEmptyAppDataV9())))
+    const empty = migrateV10ToV11Candidate(migrateV9ToV10Candidate(createEmptyAppDataV9()))
+    const nextRaw = JSON.stringify({ ...empty, schemaVersion: v11StorageScope(storage)?.documentVersion ?? 11, ...(v11StorageScope(storage)?.documentVersion === 13 ? { outlineSubjectBindings: [] } : {}) })
     return beginActivation(storage, 'fresh', null, null, nextRaw)
   })
 }
 
 async function beginActivation(storage: Store, operation: 'migration' | 'fresh', sourceRaw: string | null,
   sourceMetadataRaw: string | null, nextRaw: string): Promise<V11Receipt> {
-  parseAppDataV11Raw(nextRaw)
+  parseScopedTeachingDataRaw(storage, nextRaw)
   const nextDigest = await fingerprintV7Raw(nextRaw)
   const attemptId = crypto.randomUUID()
   const evidenceKey = `${V11_BACKUP_PREFIX}${attemptId}`
@@ -364,15 +386,24 @@ export async function persistAppDataV11(storage: Store, current: AppDataV11,
   mutation: (verified: AppDataV11) => AppDataV11, expected: V11Expected,
   operation: Exclude<V11Operation, 'migration' | 'fresh'> = 'ordinary-update'): Promise<V11Receipt> {
   if (!operations.includes(operation)) throw new V11PersistenceError('invalid-operation')
-  return withV8StorageLock(async () => {
+  return withV11StorageLock(storage, async () => {
+    if ((v11StorageScope(storage)?.documentVersion ?? 11) === 11) assertNoV12Writer(storage)
     const loaded = await checkV11Evidence(storage)
     if (loaded.status !== 'active' || !loaded.document || !loaded.raw || !loaded.metadata
       || !loaded.metadataRaw || loaded.raw !== expected.raw || loaded.metadataRaw !== expected.metadataRaw
       || loaded.metadata.revision !== expected.revision
       || JSON.stringify(current) !== JSON.stringify(loaded.document)) throw new V11PersistenceError('stale-or-diverged')
     const next = mutation(structuredClone(loaded.document))
-    if (!isCompatibleAppDataV11(next) || operation === 'ordinary-update'
-      && !isSafeAppDataV11Update(loaded.document, next)
+    if (next.schemaVersion !== loaded.document.schemaVersion || !isCompatibleTeachingData(next)
+      || loaded.document.schemaVersion === 13 && !['relink-outline-subject', 'archive-subject', 'delete-course-outline', 'delete-timetable', 'delete-subject-outlines', 'import-json', 'restore'].includes(operation) && !safeV13Ordinary(loaded.document, next)
+      || operation === 'ordinary-update'
+      && (!isSafeAppDataV11Update(loaded.document, next) || !safeV13Ordinary(loaded.document, next))
+      || operation === 'relink-outline-subject' && !isSafeRelinkV13(loaded.document, next)
+      || operation === 'archive-subject' && !isSafeArchiveV13(loaded.document, next)
+      || managementOperationsV11.includes(operation as V11ManagementOperation) && operation !== 'delete-timetable' && !noArchivedWritesV13(loaded.document, next)
+      || operation === 'change-outline-subject' && !isSafeOutlineSubjectChangeV12(loaded.document, next)
+      || operation === 'delete-subject-outlines' && !isSafeSubjectPlansDeletionV12(loaded.document, next)
+      || operation === 'delete-course-outline' && !isSafeOutlineDeletionV11(loaded.document, next)
       || managementOperationsV11.includes(operation as V11ManagementOperation)
         && !isSafeManagementV11(loaded.document, next, operation as V11ManagementOperation)) throw new V11PersistenceError('unsafe-update')
     const nextRaw = JSON.stringify(next)
@@ -420,11 +451,12 @@ export async function persistAppDataV11(storage: Store, current: AppDataV11,
 /** Read-only full-replacement preview. The identity binds exact current and candidate bytes. */
 export async function prepareV11Replacement(storage: Store, raw: string,
   expected: V11Expected): Promise<V11ReplacementPreview> {
-  const candidate = parseAppDataV11Raw(raw)
+  const candidate = parseTeachingDataRaw(raw)
   const current = await checkV11Evidence(storage)
   if (current.status !== 'active' || !current.document || current.raw !== expected.raw
     || current.metadataRaw !== expected.metadataRaw
     || current.metadata?.revision !== expected.revision) throw new V11PersistenceError('stale-snapshot')
+  if (candidate.schemaVersion !== current.document.schemaVersion) throw new V11PersistenceError('wrong-document-version')
   const changedDataKeys = Object.keys(candidate).filter((key) =>
     JSON.stringify(candidate[key as keyof AppDataV11])
       !== JSON.stringify(current.document![key as keyof AppDataV11]))
@@ -433,10 +465,12 @@ export async function prepareV11Replacement(storage: Store, raw: string,
     ...data.classes, ...data.recurringLessons, ...data.oneOffLessons, ...data.overrides,
     ...data.events, ...data.teachingProgress, ...data.migrationWarnings,
     ...data.courseOutlines, ...data.outlineRevisions, ...data.classOutlineAssignments,
-    ...data.unitProgressStates, ...data.teachingSessions, ...data.teachingTimeGroups].map((x) => x.id))
+    ...data.unitProgressStates, ...data.teachingSessions, ...data.teachingTimeGroups, ...(data.outlineSubjectBindings ?? [])].map((x) => x.id))
   const previousIds = allIds(current.document)
   const nextIds = allIds(candidate)
-  return { identity: await fingerprintV7Raw(JSON.stringify([expected.raw, expected.metadataRaw, raw])),
+  return { identity: await fingerprintV7Raw(JSON.stringify(v11StorageScope(storage)
+      ? [expected.raw, expected.metadataRaw, raw, v11StorageScope(storage)!.id]
+      : [expected.raw, expected.metadataRaw, raw])),
     revision: expected.revision, changedDataKeys,
     removedIds: [...previousIds].filter((id) => !nextIds.has(id)) }
 }
@@ -446,7 +480,7 @@ export async function importAppDataV11(storage: Store, current: AppDataV11, raw:
   if (!authorization.acknowledged) throw new V11PersistenceError('confirmation-required')
   const preview = await prepareV11Replacement(storage, raw, expected)
   if (preview.identity !== authorization.identity) throw new V11PersistenceError('stale-preview')
-  const imported = parseAppDataV11Raw(raw)
+  const imported = parseTeachingDataRaw(raw)
   return persistAppDataV11(storage, current, () => imported, expected, 'import-json')
 }
 
@@ -456,7 +490,7 @@ export async function restoreAppDataV11(storage: Store, current: AppDataV11, raw
   if (!authorization.acknowledged) throw new V11PersistenceError('confirmation-required')
   const preview = await prepareV11Replacement(storage, raw, expected)
   if (preview.identity !== authorization.identity) throw new V11PersistenceError('stale-preview')
-  const snapshot = parseAppDataV11Raw(raw)
+  const snapshot = parseTeachingDataRaw(raw)
   return persistAppDataV11(storage, current, () => snapshot, expected, 'restore')
 }
 
@@ -471,7 +505,7 @@ export function exportV11RecoveryEvidence(storage: Pick<Storage, 'getItem' | 'ke
   const entries: Array<[string, string]> = []
   for (let i = 0; i < storage.length; i++) {
     const key = storage.key(i)
-    if (key && (key.startsWith('aster-timetable-') || key.startsWith('toki-v'))) {
+    if (key && !isV12StorageKey(key) && (key.startsWith('aster-timetable-') || key.startsWith('toki-v'))) {
       const raw = storage.getItem(key)
       if (raw === null) throw new V11PersistenceError('evidence-changed')
       entries.push([key, raw])

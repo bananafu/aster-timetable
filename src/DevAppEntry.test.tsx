@@ -1,3 +1,5 @@
+import { APP_DATA_V12_KEY, V12_ACTIVATION_KEY, V12_BACKUP_PREFIX, V12_UPGRADE_KEY } from './data/v12Keys'
+import { queuedSpaceLocks } from './test/accountSpaceFixture'
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -13,6 +15,7 @@ import * as formalRuntime from './formalRuntime'
 
 const appMount = vi.hoisted(() => vi.fn())
 const v9Mount = vi.hoisted(() => vi.fn())
+vi.mock('./TeachingRuntimeWorkspace', () => ({ TeachingRuntimeWorkspace: () => <div>V12 formal App</div> }))
 vi.mock('./App', () => ({ default: () => { appMount(); return <div>V7 formal App</div> } }))
 vi.mock('./FormalV9Composition', () => ({
   FormalV9Composition: () => { v9Mount(); return <div>V9 formal App</div> },
@@ -185,17 +188,17 @@ describe('formal runtime entry', () => {
     expect(v9Mount).not.toHaveBeenCalled()
   })
 
-  it('initializes only after confirmation and mounts formal V9 after gate verification', async () => {
+  it('initializes only after confirmation and mounts formal V12 after gate verification', async () => {
     provideLock()
     const writes = vi.spyOn(Storage.prototype, 'setItem')
     render(<FormalAppEntry />)
     expect(await screen.findByRole('dialog', { name: '開始使用 Toki' })).toBeTruthy()
     expect(writes).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: '建立' }))
-    expect(await screen.findByText('V9 formal App')).toBeTruthy()
+    expect(await screen.findByText('V12 formal App')).toBeTruthy()
     expect(screen.queryByText('V7 formal App')).toBeNull()
-    expect(writes.mock.calls.filter(([key]) => key === APP_DATA_V9_KEY)).toHaveLength(1)
-    expect(writes.mock.calls.filter(([key]) => key === V9_ACTIVATION_KEY)).toHaveLength(2)
+    expect(writes.mock.calls.filter(([key]) => key === APP_DATA_V12_KEY)).toHaveLength(1)
+    expect(writes.mock.calls.filter(([key]) => key === V12_ACTIVATION_KEY)).toHaveLength(2)
   })
 
   it('cancels without writing or remounting V7, and allows a new session to ask again', async () => {
@@ -224,30 +227,21 @@ describe('formal runtime entry', () => {
     const create = await screen.findByRole('button', { name: '建立' })
     fireEvent.click(create)
     fireEvent.click(create)
-    expect(request).toHaveBeenCalledTimes(1)
+    await waitFor(() => expect(request).toHaveBeenCalledTimes(1))
     expect(create.hasAttribute('disabled')).toBe(true)
     await act(async () => { release() })
-    expect(await screen.findByText('V9 formal App')).toBeTruthy()
+    expect(await screen.findByText('V12 formal App')).toBeTruthy()
   })
 
-  it('rejects a second initializer after the first one writes active evidence', async () => {
-    let queued = Promise.resolve()
-    const request = vi.fn((_name: string, _options: unknown,
-      operation: (lock: unknown) => Promise<unknown>) => {
-      const next = queued.then(() => operation({}))
-      queued = next.then(() => undefined)
-      return next
-    })
-    vi.stubGlobal('navigator', { locks: { request } })
+  it('makes concurrent fresh confirmations idempotent without a second activation', async () => {
+    queuedSpaceLocks()
     render(<><FormalAppEntry /><FormalAppEntry /></>)
     await waitFor(() => expect(screen.getAllByRole('dialog', { name: '開始使用 Toki' })).toHaveLength(2))
     const createButtons = screen.getAllByRole('button', { name: '建立' })
     fireEvent.click(createButtons[0])
     fireEvent.click(createButtons[1])
-    expect(await screen.findByText('V9 formal App')).toBeTruthy()
-    expect((await screen.findByRole('alert')).textContent).toContain('資料狀態已變更')
-    expect(request).toHaveBeenCalledTimes(2)
-    expect(Object.keys(localStorage).filter((key) => key.startsWith(V9_BACKUP_PREFIX))).toHaveLength(1)
+    await waitFor(() => expect(screen.getAllByText('V12 formal App')).toHaveLength(2))
+    expect(Object.keys(localStorage).filter((key) => key.startsWith(V12_BACKUP_PREFIX))).toHaveLength(1)
   })
 
   it.each([
@@ -304,15 +298,15 @@ describe('formal runtime entry', () => {
     provideLock()
     const original = Storage.prototype.getItem
     vi.spyOn(Storage.prototype, 'getItem').mockImplementation(function (this: Storage, key: string) {
-      if (key.startsWith(V9_BACKUP_PREFIX)) return '{corrupt-readback}'
+      if (key === V12_UPGRADE_KEY && original.call(this, key) !== null) return '{corrupt-readback}'
       return original.call(this, key)
     })
     render(<FormalAppEntry />)
     expect(await screen.findByRole('dialog', { name: '開始使用 Toki' })).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: '建立' }))
     expect((await screen.findByRole('alert')).textContent).toContain('備份驗證失敗')
-    expect(Object.keys(localStorage).some((key) => key.startsWith(V9_BACKUP_PREFIX))).toBe(true)
-    expect(localStorage.getItem(APP_DATA_V9_KEY)).toBeNull()
+    expect(Object.keys(localStorage).some((key) => key === V12_UPGRADE_KEY)).toBe(true)
+    expect(localStorage.getItem(APP_DATA_V12_KEY)).toBeNull()
     expect((screen.getByRole('button', { name: '建立' }) as HTMLButtonElement).disabled).toBe(true)
   })
 
@@ -320,23 +314,23 @@ describe('formal runtime entry', () => {
     provideLock()
     const original = Storage.prototype.setItem
     vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, key: string, value: string) {
-      if (key === APP_DATA_V9_KEY) throw new Error('document-write-failed')
+      if (key === APP_DATA_V12_KEY) throw new Error('document-write-failed')
       return original.call(this, key, value)
     })
     const first = render(<FormalAppEntry />)
     expect(await screen.findByRole('dialog', { name: '開始使用 Toki' })).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: '建立' }))
     expect((await screen.findByRole('alert')).textContent).toContain('工作環境寫入失敗')
-    expect(JSON.parse(localStorage.getItem(V9_ACTIVATION_KEY) ?? '{}').status).toBe('preparing')
-    expect(Object.keys(localStorage).some((key) => key.startsWith(V9_BACKUP_PREFIX))).toBe(true)
-    expect(localStorage.getItem(APP_DATA_V9_KEY)).toBeNull()
+    expect(JSON.parse(localStorage.getItem(V12_ACTIVATION_KEY) ?? '{}').status).toBe('preparing')
+    expect(Object.keys(localStorage).some((key) => key.startsWith(V12_BACKUP_PREFIX))).toBe(true)
+    expect(localStorage.getItem(APP_DATA_V12_KEY)).toBeNull()
     first.unmount()
     render(<FormalAppEntry />)
-    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(await screen.findByRole('dialog', { name: '資料空間需要復原' })).toBeTruthy()
     expect(screen.queryByText('V7 formal App')).toBeNull()
   })
 
-  it('requires a second Runtime Gate decision before mounting V9', async () => {
+  it('requires a second Runtime Gate decision before mounting V12', async () => {
     provideLock()
     const original = formalRuntime.inspectFormalRuntime
     let inspections = 0
@@ -349,7 +343,7 @@ describe('formal runtime entry', () => {
     expect(await screen.findByRole('dialog', { name: '開始使用 Toki' })).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: '建立' }))
     await waitFor(() => expect(inspections).toBe(2))
-    expect(screen.queryByText('V9 formal App')).toBeNull()
+    expect(screen.queryByText('V12 formal App')).toBeNull()
     expect(screen.queryByText('V7 formal App')).toBeNull()
     expect((await screen.findByRole('alert')).textContent).toContain('正式啟用驗證失敗')
     expect((screen.getByRole('button', { name: '建立' }) as HTMLButtonElement).disabled).toBe(true)

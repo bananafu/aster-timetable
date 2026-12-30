@@ -1,5 +1,6 @@
 import { AlertCircle, CalendarDays, Check, GraduationCap, LayoutDashboard, LibraryBig, ListChecks, Settings, Shapes, UserRound, Users, X } from 'lucide-react'
-import { useState, type Ref } from 'react'
+import { useId, useLayoutEffect, useRef, useState, type Ref } from 'react'
+import { createPortal } from 'react-dom'
 import { usePreviewAccount } from '../auth/PreviewAccountContext'
 import type { StorageStatus } from '../hooks/useLocalStorage'
 import type { TimetableProject } from '../types'
@@ -43,6 +44,54 @@ const navItems = [
 export function Sidebar({ activePage, onNavigate, open, onOpen, onClose, storageStatus, projects, activeProjectId, onProjectChange, canManageResources = Boolean(activeProjectId) && storageStatus === 'saved', resourceMode = null, subjectCount, classCount, collapsed, onCollapsedChange, subjectManagerButtonRef, classManagerButtonRef, projectSelectionDisabled = false, workspaceUnavailableReason, workspaceUnavailableReasons, storageLabel, teachingEnabled = false, academicManagementEnabled = false, accountExitBlocked = false, onAccountSignOut }: SidebarProps) {
   const account = usePreviewAccount()
   const [accountOpen, setAccountOpen] = useState(false)
+  const accountTrigger = useRef<HTMLButtonElement>(null)
+  const accountMenu = useRef<HTMLDivElement>(null)
+  const accountMenuId = useId()
+  useLayoutEffect(() => {
+    if (!accountOpen) return
+    const trigger = accountTrigger.current
+    const menu = accountMenu.current
+    if (!trigger || !menu) return
+    const viewport = window.visualViewport
+    const position = () => {
+      const edge = 12
+      const left = viewport?.offsetLeft ?? 0
+      const top = viewport?.offsetTop ?? 0
+      const width = viewport?.width ?? window.innerWidth
+      const height = viewport?.height ?? window.innerHeight
+      const anchor = trigger.getBoundingClientRect()
+      menu.style.maxWidth = `${Math.max(0, width - edge * 2)}px`
+      menu.style.maxHeight = `${Math.max(0, height - edge * 2)}px`
+      const bounds = menu.getBoundingClientRect()
+      menu.style.left = `${Math.max(left + edge, Math.min(anchor.left, left + width - bounds.width - edge))}px`
+      menu.style.top = `${Math.max(top + edge, Math.min(anchor.top - bounds.height - 8, top + height - bounds.height - edge))}px`
+    }
+    const outside = (event: MouseEvent) => {
+      if (!trigger.contains(event.target as Node) && !menu.contains(event.target as Node)) setAccountOpen(false)
+    }
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') { setAccountOpen(false); trigger.focus() }
+    }
+    position()
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(position)
+    observer?.observe(trigger)
+    observer?.observe(menu)
+    window.addEventListener('resize', position)
+    document.addEventListener('scroll', position, true)
+    viewport?.addEventListener('resize', position)
+    viewport?.addEventListener('scroll', position)
+    document.addEventListener('mousedown', outside)
+    document.addEventListener('keydown', escape)
+    return () => {
+      observer?.disconnect()
+      window.removeEventListener('resize', position)
+      document.removeEventListener('scroll', position, true)
+      viewport?.removeEventListener('resize', position)
+      viewport?.removeEventListener('scroll', position)
+      document.removeEventListener('mousedown', outside)
+      document.removeEventListener('keydown', escape)
+    }
+  }, [accountOpen, collapsed, open])
   const items = teachingEnabled ? [...navItems, { id: 'teaching', label: '教學進度', icon: ListChecks }] : navItems
   const statusLabel = storageLabel ?? (storageStatus === 'saved' ? '已儲存至此裝置'
     : storageStatus === 'conflict' ? '偵測到多分頁衝突'
@@ -86,18 +135,14 @@ export function Sidebar({ activePage, onNavigate, open, onOpen, onClose, storage
             {storageStatus === 'saved' ? <Check size={13} /> : <AlertCircle size={13} />}
             {statusLabel}
           </div>
-          <div className="profile">
-            <div className="avatar">T</div>
-            <div><strong>{projects.find((project) => project.id === activeProjectId)?.name ?? '課表專案'}</strong><span>個人教師工作空間</span></div>
-          </div>
           {account && <div className="preview-account">
-            <button type="button" aria-label="帳戶" aria-expanded={accountOpen} title={collapsed ? '帳戶' : undefined}
+            <button ref={accountTrigger} type="button" aria-label="帳戶" aria-expanded={accountOpen} aria-haspopup="dialog" aria-controls={accountOpen ? accountMenuId : undefined} title={collapsed ? '帳戶' : undefined}
               onClick={() => setAccountOpen((value) => !value)}>
               {account.user?.photoURL ? <img className="account-avatar" src={account.user.photoURL} alt="" referrerPolicy="no-referrer" />
                 : <UserRound size={19} strokeWidth={1.8} />}
               <span className="sidebar-item-label">{account.user?.name || account.user?.email || '本機模式'}</span>
             </button>
-            {accountOpen && <div className="preview-account-menu">
+            {accountOpen && createPortal(<div ref={accountMenu} id={accountMenuId} className="preview-account-menu" role="dialog" aria-label="帳戶設定">
               <p>{account.user ? account.user.email || account.user.name : '目前使用本機模式'}</p>
               {account.user ? <button type="button" disabled={account.busy || accountExitBlocked}
                 onClick={() => { onAccountSignOut?.(); setAccountOpen(false) }}>登出</button>
@@ -105,7 +150,7 @@ export function Sidebar({ activePage, onNavigate, open, onOpen, onClose, storage
                   onClick={() => { void account.signIn() }}>使用 Google 帳戶登入</button>}
               {!account.configured && <p>尚未設定 Firebase。</p>}
               {account.error && <p role="alert">{account.error}</p>}
-            </div>}
+            </div>, document.body)}
           </div>}
         </div>
       </aside>

@@ -1,3 +1,6 @@
+import { SUBJECT_HISTORY_VIEW, assignmentIntervalV13 } from '../subjectBindingsV13'
+import { TEACHER_CLASS_VIEW } from '../classScopeV12'
+import { sameOutlineAssignmentPeriodV11 } from '../outlineAssignmentsV11'
 import type { AppDataV9 } from '../../types/v9'
 import type { AppDataV11, ClassOutlineAssignmentV11, SessionUnitRefV11, TeachingScopeV11 } from '../../types/v11'
 import { isCompatibleAppDataV9 } from './v9'
@@ -21,9 +24,9 @@ const exact = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b
 
 export function projectV11ToV9(data: AppDataV11): AppDataV9 {
   const { unitProgressStates: _s, teachingSessions: _t, courseOutlines: _o,
-    outlineRevisions: _r, classOutlineAssignments: _a, teachingTimeGroups: _g, ...base } = data
-  void _s; void _t; void _o; void _r; void _a; void _g
-  return { ...base, schemaVersion: 9 }
+    outlineRevisions: _r, classOutlineAssignments: _a, teachingTimeGroups: _g, outlineSubjectBindings: _b, ...base } = data
+  void _s; void _t; void _o; void _r; void _a; void _g; void _b
+  return { ...base, schemaVersion: 9, ...([12, 13].includes(data.schemaVersion) ? { [TEACHER_CLASS_VIEW]: true as const } : {}), ...(data.schemaVersion === 13 ? { [SUBJECT_HISTORY_VIEW]: true as const } : {}) }
 }
 
 function validScope(data: AppDataV11, row: TeachingScopeV11): boolean {
@@ -91,7 +94,7 @@ function validAssignment(data: AppDataV11, row: ClassOutlineAssignmentV11): bool
   const unit = data.teachingUnits.find((x) => x.id === row.teachingUnitId)
   return validScope(data, row) && !!outline && !!rev && !!unit
     && outline.projectId === row.projectId && outline.timetableId === row.timetableId
-    && outline.subjectId === row.subjectId && date(row.effectiveStart)
+    && (data.schemaVersion === 13 ? data.outlineSubjectBindings!.some((b) => b.id === row.subjectBindingId && b.outlineId === row.outlineId && b.subjectId === row.subjectId) : outline.subjectId === row.subjectId) && date(row.effectiveStart)
     && (!row.effectiveEnd || date(row.effectiveEnd) && row.effectiveEnd >= row.effectiveStart)
     && row.effectiveStart >= unit.startDate && (row.effectiveEnd ?? unit.endDate) <= unit.endDate
     && iso(row.createdAt)
@@ -106,21 +109,30 @@ function validUnitRef(data: AppDataV11, row: TeachingScopeV11, ref: unknown): re
 }
 
 /** Strict V11 validation; legacy V9 collections are checked by their established validator. */
-export function isCompatibleAppDataV11(value: unknown): value is AppDataV11 {
+export function isCompatibleTeachingData(value: unknown): value is AppDataV11 {
   try {
-    if (!record(value) || value.schemaVersion !== 11 || !Array.isArray(value.courseOutlines)
+    if (!record(value) || (![11, 12, 13].includes(value.schemaVersion as number)) || !Array.isArray(value.courseOutlines)
       || !Array.isArray(value.outlineRevisions) || !Array.isArray(value.classOutlineAssignments)
       || !Array.isArray(value.unitProgressStates) || !Array.isArray(value.teachingSessions)
       || !Array.isArray(value.teachingTimeGroups)) return false
     const data = value as unknown as AppDataV11
+    if (data.schemaVersion !== 13 && (data.outlineSubjectBindings !== undefined || data.subjects.some((s) => s.archivedAt !== undefined))) return false
     if (!isCompatibleAppDataV9(projectV11ToV9(data))) return false
+    if (data.schemaVersion === 12 || data.schemaVersion === 13) {
+      if (data.classes.some((c) => !named(c.timetableId) || !data.timetables.some((t) => t.id === c.timetableId && t.projectId === c.projectId))) return false
+      const classes = new Map(data.classes.map((c) => [c.id, c]))
+      const rows = [...data.recurringLessons, ...data.oneOffLessons, ...data.teachingProgress,
+        ...data.classOutlineAssignments, ...data.unitProgressStates, ...data.teachingSessions, ...data.teachingTimeGroups]
+      if (rows.some((r) => classes.get(r.classId)?.timetableId !== r.timetableId)
+        || data.overrides.some((r) => r.replacement && classes.get(r.replacement.classId)?.timetableId !== r.timetableId)) return false
+    }
     const ids = new Set([...data.projects, ...data.timetables, ...data.schools, ...data.teachingUnits,
       ...data.subjects, ...data.teachingUnitSubjects, ...data.classes, ...data.recurringLessons,
       ...data.oneOffLessons, ...data.overrides, ...data.events, ...data.teachingProgress,
       ...data.migrationWarnings].map((x) => x.id))
     data.recurringLessons.forEach((x) => ids.add(x.seriesId))
     for (const outline of data.courseOutlines) {
-      if (!record(outline) || !shape(outline, ['id', 'name', 'projectId', 'timetableId', 'subjectId', 'currentRevisionId', 'createdAt'])
+      if (!record(outline) || !shape(outline, ['id', 'name', 'projectId', 'timetableId', 'subjectId', 'currentRevisionId', 'createdAt', ...(data.schemaVersion === 13 ? ['currentSubjectBindingId'] : [])])
         || 'name' in outline && !named(outline.name)
         || !uuid(outline.id) || ids.has(outline.id) || !iso(outline.createdAt)
         || !data.subjects.some((x) => x.id === outline.subjectId && x.projectId === outline.projectId
@@ -145,15 +157,34 @@ export function isCompatibleAppDataV11(value: unknown): value is AppDataV11 {
     }
     for (const id of nodeOwners.keys()) ids.add(id)
     if (data.courseOutlines.some((x) => !data.outlineRevisions.some((r) => r.id === x.currentRevisionId && r.outlineId === x.id))) return false
+    if (data.schemaVersion === 13) {
+      if (!Array.isArray(data.outlineSubjectBindings)) return false
+      const chains = new Map<string, typeof data.outlineSubjectBindings>()
+      for (const binding of data.outlineSubjectBindings) {
+        if (!record(binding) || !shape(binding, ['id', 'outlineId', 'subjectId', 'previousBindingId', 'effectiveFrom', 'createdAt'])
+          || !uuid(binding.id) || ids.has(binding.id) || !iso(binding.createdAt)) return false
+        const outline = data.courseOutlines.find((o) => o.id === binding.outlineId)
+        if (!outline || binding.subjectId !== null && !data.subjects.some((s) => s.id === binding.subjectId && s.projectId === outline.projectId && s.timetableId === outline.timetableId)) return false
+        const previous = chains.get(outline.id)?.at(-1)
+        if (!previous ? binding.previousBindingId !== null || binding.effectiveFrom !== null || binding.subjectId !== outline.subjectId
+          : binding.previousBindingId !== previous.id || !date(binding.effectiveFrom) || previous.effectiveFrom !== null && binding.effectiveFrom < previous.effectiveFrom || binding.createdAt < previous.createdAt) return false
+        chains.set(outline.id, [...(chains.get(outline.id) ?? []), binding]); ids.add(binding.id)
+      }
+      if (data.courseOutlines.some((o) => { const last = chains.get(o.id)?.at(-1); return !last || last.id !== o.currentSubjectBindingId
+        || last.subjectId !== null && !!data.subjects.find((s) => s.id === last.subjectId)?.archivedAt })) return false
+    }
     for (const assignment of data.classOutlineAssignments) {
-      if (!record(assignment) || !shape(assignment, ['id', ...scopeKeys, 'outlineId', 'revisionId', 'effectiveStart', 'effectiveEnd', 'createdAt'])
+      if (!record(assignment) || !shape(assignment, ['id', ...scopeKeys, 'outlineId', 'revisionId', 'effectiveStart', 'effectiveEnd', 'createdAt', ...(data.schemaVersion === 13 ? ['subjectBindingId'] : [])])
         || !uuid(assignment.id) || ids.has(assignment.id) || !validAssignment(data, assignment)) return false
       ids.add(assignment.id)
     }
     for (const [index, a] of data.classOutlineAssignments.entries()) {
-      if (data.classOutlineAssignments.slice(index + 1).some((b) => scope(a, b)
-        && a.effectiveStart <= (b.effectiveEnd ?? '9999-12-31')
-        && b.effectiveStart <= (a.effectiveEnd ?? '9999-12-31'))) return false
+      const left = assignmentIntervalV13(data, a)
+      if (data.classOutlineAssignments.slice(index + 1).some((b) => {
+        const right = assignmentIntervalV13(data, b)
+        return scope(a, b) && left.start <= left.end && right.start <= right.end && left.start <= right.end && right.start <= left.end
+          && (!sameOutlineAssignmentPeriodV11(a, b) || a.revisionId === b.revisionId)
+      })) return false
     }
     const stateKeys = new Set<string>()
     for (const state of data.unitProgressStates) {
@@ -311,8 +342,12 @@ export function isCompatibleAppDataV11(value: unknown): value is AppDataV11 {
 }
 
 /** General updates may not alter old V9 entities or erase historical V11 rows. */
+export function isCompatibleAppDataV11(value: unknown): value is AppDataV11 {
+  return record(value) && value.schemaVersion === 11 && isCompatibleTeachingData(value)
+}
+
 export function isSafeAppDataV11Update(current: AppDataV11, next: AppDataV11): boolean {
-  if (!isCompatibleAppDataV11(current) || !isCompatibleAppDataV11(next)
+  if (current.schemaVersion !== next.schemaVersion || !isCompatibleTeachingData(current) || !isCompatibleTeachingData(next)
     || !exact(projectV11ToV9(current), projectV11ToV9(next))) return false
   const oldRevision = new Map(current.outlineRevisions.map((x) => [x.id, x]))
   if (next.outlineRevisions.some((x) => oldRevision.has(x.id) && !exact(oldRevision.get(x.id), x))) return false

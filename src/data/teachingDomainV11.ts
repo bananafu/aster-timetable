@@ -1,9 +1,12 @@
+import { currentAssignmentV13, outlineSubjectIdV13 } from './subjectBindingsV13'
+import { classInTimetable } from './classScopeV12'
+import { linkedOutlineAssignmentsV11 } from './outlineAssignmentsV11'
 import type { AppDataV10, TeachingSessionLessonRefV10 } from '../types/v10'
 import type { AppDataV11, ClassOutlineAssignmentV11, CourseOutlineV11, OutlineChapterV11,
   OutlineRevisionV11, SessionUnitRefV11, TeachingScopeV11, TeachingSessionV11, TeachingTimeGroupV11,
   TimeSnapshotV11, UnitStatusV11 } from '../types/v11'
 import { teachingCandidates } from './teachingRelationsV10'
-import { isCompatibleAppDataV11, projectV11ToV9 } from './validators/v11'
+import { isCompatibleTeachingData, projectV11ToV9 } from './validators/v11'
 
 export class TeachingDomainErrorV11 extends Error {
   constructor(readonly code: string) { super(code); this.name = 'TeachingDomainErrorV11' }
@@ -24,7 +27,7 @@ const refKey = (ref: TeachingSessionLessonRefV10) => JSON.stringify([ref.kind, r
   ref.occurrenceDate, ref.overrideId ?? null])
 const unitKey = (ref: SessionUnitRefV11) => `${ref.assignmentId}:${ref.unitId}`
 const durable = (data: AppDataV11) => {
-  if (!isCompatibleAppDataV11(data)) fail('invalid-v11-result')
+  if (!isCompatibleTeachingData(data)) fail('invalid-v11-result')
   return data
 }
 function writable(data: AppDataV11, projectId: string) {
@@ -37,7 +40,7 @@ function allIds(data: AppDataV11): Set<string> {
     ...data.oneOffLessons, ...data.overrides, ...data.events, ...data.teachingProgress,
     ...data.migrationWarnings, ...data.courseOutlines, ...data.outlineRevisions,
     ...data.classOutlineAssignments, ...data.unitProgressStates, ...data.teachingSessions,
-    ...data.teachingTimeGroups].map((x) => x.id))
+    ...data.teachingTimeGroups, ...(data.outlineSubjectBindings ?? [])].map((x) => x.id))
 }
 function newId(data: AppDataV11, id: string) {
   if (!safeId(id) || allIds(data).has(id)) fail('duplicate-or-invalid-id')
@@ -46,7 +49,7 @@ function stamp(at: string) { if (!validAt(at)) fail('invalid-timestamp') }
 function subjectOwner(data: AppDataV11, projectId: string, timetableId: string, subjectId: string) {
   writable(data, projectId)
   if (!data.subjects.some((s) => s.id === subjectId && s.projectId === projectId
-    && s.timetableId === timetableId)) fail('invalid-subject-scope')
+    && s.timetableId === timetableId && !s.archivedAt)) fail('invalid-subject-scope')
 }
 function sourceAsV10(data: AppDataV11): AppDataV10 {
   return { ...projectV11ToV9(data), schemaVersion: 10, unitProgressStates: [], teachingSessions: [] }
@@ -80,7 +83,7 @@ function standardBasis(data: AppDataV11, scope: TeachingScopeV11,
 function validScope(data: AppDataV11, scope: TeachingScopeV11) {
   subjectOwner(data, scope.projectId, scope.timetableId, scope.subjectId)
   if (!data.classes.some((x) => x.id === scope.classId && x.projectId === scope.projectId
-    && x.teachingUnitId === scope.teachingUnitId)
+    && x.teachingUnitId === scope.teachingUnitId && classInTimetable(data, x, scope.timetableId))
     || !data.teachingUnitSubjects.some((x) => x.projectId === scope.projectId
       && x.teachingUnitId === scope.teachingUnitId && x.subjectId === scope.subjectId)) fail('invalid-teaching-scope')
 }
@@ -97,9 +100,11 @@ export function createOutlineV11(data: AppDataV11, input: {
   const outline: CourseOutlineV11 = { id: input.id, name: input.name.trim(), projectId: input.projectId,
     timetableId: input.timetableId, subjectId: input.subjectId,
     currentRevisionId: input.revisionId, createdAt: input.at }
+  const binding = data.schemaVersion === 13 ? { id: crypto.randomUUID(), outlineId: input.id, subjectId: input.subjectId, previousBindingId: null, effectiveFrom: null, createdAt: input.at } : null
+  if (binding) outline.currentSubjectBindingId = binding.id
   const revision: OutlineRevisionV11 = { id: input.revisionId, outlineId: input.id,
     createdAt: input.at, chapters: structuredClone(input.chapters) }
-  return durable({ ...data, courseOutlines: [...data.courseOutlines, outline],
+  return durable({ ...data, ...(binding ? { outlineSubjectBindings: [...data.outlineSubjectBindings!, binding] } : {}), courseOutlines: [...data.courseOutlines, outline],
     outlineRevisions: [...data.outlineRevisions, revision] })
 }
 
@@ -130,6 +135,19 @@ export function publishOutlineRevisionV11(data: AppDataV11, input: {
     outlineRevisions: [...data.outlineRevisions, revision] })
 }
 
+/** Publish once and append immutable revision snapshots for already linked classes only. */
+export function publishLinkedOutlineRevisionV11(data: AppDataV11, input: Parameters<typeof publishOutlineRevisionV11>[1]
+  & { idForAssignment: () => string }): AppDataV11 {
+  const published = publishOutlineRevisionV11(data, input)
+  const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Taipei', year: 'numeric', month: '2-digit', day: '2-digit' })
+    .formatToParts(new Date(input.at))
+  const date = ['year', 'month', 'day'].map((key) => parts.find((p) => p.type === key)!.value).join('-')
+  const linked = linkedOutlineAssignmentsV11(data, input.outlineId, date)
+  const added = linked.map((assignment) => ({ ...assignment, id: input.idForAssignment(),
+    revisionId: input.revisionId, createdAt: input.at }))
+  return durable({ ...published, classOutlineAssignments: [...published.classOutlineAssignments, ...added] })
+}
+
 /** Copy supplies fresh IDs for all nodes; no class state, assignment or session is copied. */
 export function copyOutlineV11(data: AppDataV11, input: {
   sourceOutlineId: string; outlineId: string; revisionId: string; at: string; name: string
@@ -141,13 +159,13 @@ export function copyOutlineV11(data: AppDataV11, input: {
   const chapters = revision.chapters.map((c) => ({ ...c, id: input.idForNode(c.id),
     units: c.units.map((u) => ({ ...u, id: input.idForNode(u.id) })) }))
   return createOutlineV11(data, { id: input.outlineId, revisionId: input.revisionId, name: input.name,
-    projectId: source.projectId, timetableId: source.timetableId, subjectId: source.subjectId,
+    projectId: source.projectId, timetableId: source.timetableId, subjectId: outlineSubjectIdV13(data, source) ?? source.subjectId,
     chapters, at: input.at })
 }
 
 export function previewOutlineAssignmentV11(data: AppDataV11, scope: TeachingScopeV11,
   effectiveStart: string) {
-  const affected = data.classOutlineAssignments.filter((a) => sameScope(a, scope)
+  const affected = data.classOutlineAssignments.filter((a) => currentAssignmentV13(data, a, effectiveStart) && sameScope(a, scope)
     && a.effectiveStart <= effectiveStart && (!a.effectiveEnd || a.effectiveEnd >= effectiveStart))
   return { affected, sessions: data.teachingSessions.filter((s) => sameScope(s, scope)
     && s.unitRefs.some((ref) => affected.some((a) => a.id === ref.assignmentId))) }
@@ -161,18 +179,24 @@ export function assignOutlineV11(data: AppDataV11, input: {
   if (!validDate(input.effectiveStart) || !input.confirmed) fail('confirmation-required')
   const outline = data.courseOutlines.find((x) => x.id === input.outlineId)
   if (!outline || outline.projectId !== input.scope.projectId
-    || outline.timetableId !== input.scope.timetableId || outline.subjectId !== input.scope.subjectId
+    || outline.timetableId !== input.scope.timetableId || outlineSubjectIdV13(data, outline) !== input.scope.subjectId
     || !data.outlineRevisions.some((r) => r.id === input.revisionId && r.outlineId === outline.id)) {
     fail('invalid-outline-reference')
   }
   const impact = previewOutlineAssignmentV11(data, input.scope, input.effectiveStart)
   if (!exact(impact.affected.map((x) => x.id).sort(), [...input.expectedAffectedIds].sort())) fail('stale-assignment-preview')
+  if (impact.affected.length && impact.affected.every((a) => a.outlineId === input.outlineId && a.effectiveStart === input.effectiveStart)) {
+    if (impact.affected.some((a) => a.revisionId === input.revisionId)) return data
+    const previous = impact.affected[0]
+    return durable({ ...data, classOutlineAssignments: [...data.classOutlineAssignments,
+      { ...previous, id: input.id, revisionId: input.revisionId, createdAt: input.at }] })
+  }
   if (impact.affected.some((a) => a.effectiveStart === input.effectiveStart)) fail('same-day-assignment-conflict')
   const priorDay = new Date(`${input.effectiveStart}T00:00:00Z`)
   priorDay.setUTCDate(priorDay.getUTCDate() - 1)
   const previousEnd = priorDay.toISOString().slice(0, 10)
   const assignment: ClassOutlineAssignmentV11 = { id: input.id, ...scopeFields(input.scope),
-    outlineId: outline.id, revisionId: input.revisionId,
+    outlineId: outline.id, revisionId: input.revisionId, ...(data.schemaVersion === 13 ? { subjectBindingId: outline.currentSubjectBindingId! } : {}),
     effectiveStart: input.effectiveStart, createdAt: input.at }
   return durable({ ...data, classOutlineAssignments: [
     ...data.classOutlineAssignments.map((a) => impact.affected.some((x) => x.id === a.id)
@@ -542,11 +566,26 @@ export interface TeachingStatisticsV11 {
 const fractionView = (value: Fraction) => ({ numerator: String(value.numerator),
   denominator: String(value.denominator), display: displayFraction(value) })
 
+/** Sum already-projected snapshot amounts exactly; never rewrite or reallocate source minutes. */
+export function sumTeachingAmountsV11(values: readonly { minutes: number; lessons: { numerator: string; denominator: string } }[]) {
+  if (!values.length) return null
+  let total = emptyFraction(), minutes = 0
+  for (const value of values) {
+    minutes += value.minutes
+    if (!Number.isSafeInteger(minutes)) fail('statistics-overflow')
+    const numerator = total.numerator * BigInt(value.lessons.denominator) + BigInt(value.lessons.numerator) * total.denominator
+    const denominator = total.denominator * BigInt(value.lessons.denominator)
+    const divisor = gcd(numerator, denominator)
+    total = { numerator: numerator / divisor, denominator: denominator / divisor }
+  }
+  return { minutes, lessons: fractionView(total) }
+}
+
 /** One authoritative projection: each active group contributes its time once. */
 export function projectTeachingStatisticsV11(data: AppDataV11, filter: {
   projectId: string; timetableId: string; classId?: string; subjectId?: string
 }): TeachingStatisticsV11 {
-  if (!isCompatibleAppDataV11(data)) fail('invalid-v11-document')
+  if (!isCompatibleTeachingData(data)) fail('invalid-v11-document')
   let totalMinutes = 0
   let unallocatedMinutes = 0
   let lessons = emptyFraction()

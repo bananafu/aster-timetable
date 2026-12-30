@@ -95,7 +95,7 @@ export function ProjectLifecycleView({ data, initialPage = 'root', onClose, onVi
   onClose: () => void
   renderAcademicSettings?: (page: 'schools' | 'periods') => ReactNode
   renderDataManagement?: (onImported: () => void) => ReactNode
-  jsonVersion?: 9 | 10 | 11
+  jsonVersion?: 9 | 10 | 11 | 12 | 13
   externalAcademicManagement?: boolean
   deletionMessage: (projectId: string) => string
 }) {

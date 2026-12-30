@@ -1,3 +1,4 @@
+import { assertNoV12Writer } from './v12Keys'
 import { fingerprintV7Raw } from './activationV8'
 import { APP_DATA_V9_KEY, V9_ACTIVATION_KEY } from './storageV9'
 import { APP_DATA_V10_KEY, V10_ACTIVATION_KEY, V10_BACKUP_PREFIX,
@@ -145,6 +146,7 @@ export async function resolveV10Transaction(storage: Store, input: {
 }): Promise<V10RecoveryInspection> {
   if (!input.acknowledged || !input.identity) throw new V10PersistenceError('confirmation-required')
   return withV8StorageLock(async () => {
+    assertNoV12Writer(storage)
     const inspection = await inspectV10Recovery(storage)
     if (inspection.identity !== input.identity || !inspection.evidenceKey
       || input.action === 'complete' && !inspection.canComplete

@@ -1,0 +1,106 @@
+import { test, expect, type Page } from '@playwright/test'
+import { subjectPlansFixtureV12, GEO, EARTH, UNUSED } from '../../src/test/subjectPlansFixtureV12'
+const prefix = 'toki-r6-1e-fixture:ready:'
+const data = (page: Page) => page.evaluate((p) => JSON.parse(localStorage.getItem(p + 'aster-timetable-data-v12')!), prefix)
+const workspace = (page: Page) => page.getByRole('region', { name: '教學進度工作區' })
+const modal = (page: Page) => page.getByRole('dialog', { name: '學期課程計畫', exact: true })
+async function setup(page: Page, configureUnused = false) {
+  await page.clock.setFixedTime(new Date('2026-03-17T12:00:00+08:00'))
+  await page.goto('?runtime=v12-ready-preview')
+  await expect(page.getByRole('button', { name: '編輯課表資訊', exact: true })).toBeVisible()
+  const fixture = await subjectPlansFixtureV12()
+  if (configureUnused) fixture.teachingUnitSubjects.push({ id: 'r2-unused-config', projectId: fixture.activeProjectId!, teachingUnitId: fixture.teachingUnits[0].id, subjectId: UNUSED })
+  await page.evaluate(async (fixture) => {
+    const a = '/aster-timetable/src/data/v12UpgradePreview.ts', b = '/aster-timetable/src/data/v12Store.ts', c = '/aster-timetable/src/data/teachingHostV11.ts'
+    const { v12UpgradePreviewStore } = await import(a), { createV12Store } = await import(b), { createTeachingHostV11 } = await import(c)
+    const host = createTeachingHostV11(createV12Store(v12UpgradePreviewStore(localStorage, true))), base = await host.read()
+    const raw = JSON.stringify(fixture), p = await host.prepareImport(base, raw); await host.importJson(base, raw, p.identity)
+    localStorage.setItem('aster-timetable-data-v12', 'formal-untouched')
+    window.dispatchEvent(new StorageEvent('storage', { key: 'toki-r6-1e-fixture:ready:aster-timetable-data-v12' }))
+  }, fixture)
+  await page.locator('.sidebar').getByRole('button', { name: '教學進度', exact: true }).click()
+  await expect(workspace(page).getByRole('heading', { name: '911・地球科學', exact: true })).toBeVisible()
+}
+async function select(page: Page, subject: string, className: string) {
+  await workspace(page).locator('.teaching-class-list section').filter({ has: page.getByRole('heading', { name: subject, exact: true }) }).getByRole('button', { name: new RegExp('^' + className) }).click()
+  await expect(workspace(page).getByRole('heading', { name: className + '・' + subject, exact: true })).toBeVisible()
+}
+async function openPlan(page: Page) { await workspace(page).getByRole('button', { name: '學期課程計畫', exact: true }).click(); await expect(modal(page)).toBeVisible() }
+
+test('R6-1F-R2 V12 explicit class/Subject Sidebar, statistics, comparison and timeline remain isolated after reload', async ({ page }) => {
+  await setup(page); const before = await data(page)
+  await expect(workspace(page).locator('.teaching-class-list section').filter({ has: page.getByRole('heading', { name: '地球科學', exact: true }) }).getByRole('button', { name: /^803/ })).toHaveCount(0)
+  await select(page, '地理', '803')
+  await expect(workspace(page).getByRole('region', { name: '最近教學紀錄' })).toContainText('只有地理的紀錄')
+  await expect(workspace(page).getByRole('region', { name: '最近教學紀錄' })).not.toContainText('甲老師的歷史教學紀錄')
+  await workspace(page).getByRole('button', { name: '跨班比較', exact: true }).click()
+  await expect(workspace(page).getByRole('group', { name: '科目', exact: true })).toContainText('地理')
+  await workspace(page).getByRole('button', { name: '時間軸', exact: true }).click()
+  await expect(workspace(page)).not.toContainText('甲老師的歷史教學紀錄')
+  await workspace(page).getByRole('button', { name: '依班級查閱', exact: true }).click()
+  await select(page, '地理', '911'); await expect(workspace(page).getByRole('region', { name: '最近教學紀錄' })).toContainText('尚無教學紀錄')
+  await select(page, '地球科學', '911'); await expect(workspace(page).getByRole('region', { name: '最近教學紀錄' })).toContainText('甲老師的歷史教學紀錄')
+  await select(page, '地理', '803'); await page.reload(); await page.locator('.sidebar').getByRole('button', { name: '教學進度', exact: true }).click()
+  await expect(workspace(page).getByRole('heading', { name: '803・地理', exact: true })).toBeVisible()
+  expect(await data(page)).toEqual(before)
+})
+
+test('R6-1F-R2 enabled Subject dropdown, real classes and atomic creation update the correct current class immediately', async ({ page }) => {
+  await setup(page); await select(page, '地理', '803'); await openPlan(page)
+  await modal(page).getByRole('button', { name: '建立課程計畫', exact: true }).click()
+  const subject = modal(page).getByLabel('課程計畫科目', { exact: true })
+  await expect(subject).toHaveValue(GEO); expect(await subject.locator('option').allTextContents()).toEqual(['請選擇科目', '地球科學', '地理'])
+  await expect(modal(page).getByRole('checkbox', { name: '803', exact: true })).toBeChecked()
+  await subject.selectOption(EARTH); await expect(modal(page).getByRole('checkbox', { name: '803', exact: true })).toHaveCount(0)
+  await expect(modal(page).getByRole('checkbox', { name: '911', exact: true })).not.toBeChecked()
+  await subject.selectOption(GEO); await expect(modal(page).getByRole('checkbox', { name: '803', exact: true })).not.toBeChecked()
+  await modal(page).getByRole('checkbox', { name: '803', exact: true }).check()
+  await modal(page).getByLabel('計畫名稱', { exact: true }).fill('地理正式計畫')
+  await modal(page).getByRole('button', { name: '新增單元', exact: true }).click(); await modal(page).getByLabel('單元名稱', { exact: true }).fill('地理單元')
+  await modal(page).getByRole('button', { name: '新增章節', exact: true }).click(); await modal(page).getByLabel('章節名稱', { exact: true }).fill('地理章節')
+  await modal(page).getByRole('button', { name: '儲存', exact: true }).click(); await expect(modal(page)).toBeHidden()
+  const after = await data(page), plan = after.courseOutlines.find((o: { name: string }) => o.name === '地理正式計畫')
+  expect(plan.subjectId).toBe(GEO); expect(after.classOutlineAssignments.filter((a: { outlineId: string }) => a.outlineId === plan.id)).toHaveLength(1)
+  await expect(workspace(page).getByText('地理單元', { exact: true })).toBeVisible()
+  await openPlan(page); await expect(modal(page).getByRole('region', { name: '科目 地理' })).toContainText('地理正式計畫')
+  await expect(modal(page).getByRole('region', { name: '科目 地球科學' })).not.toContainText('地理正式計畫')
+  expect(await page.evaluate(() => localStorage.getItem('aster-timetable-data-v12'))).toBe('formal-untouched')
+})
+
+test('R6-1F-R2 unreferenced plan Subject correction preserves identity and all history; assigned corrections are blocked', async ({ page }) => {
+  await setup(page); const before = await data(page), plan = before.courseOutlines.find((o: { name: string }) => o.name === '待修正計畫')
+  await openPlan(page); await modal(page).getByRole('button', { name: '待修正計畫', exact: true }).click()
+  await modal(page).getByLabel('課程計畫科目', { exact: true }).selectOption(GEO)
+  await modal(page).getByRole('button', { name: '儲存', exact: true }).click(); await expect(modal(page)).toBeHidden()
+  const after = await data(page); expect(after.courseOutlines.find((o: { id: string }) => o.id === plan.id)).toEqual({ ...plan, subjectId: GEO })
+  expect(after.outlineRevisions).toEqual(before.outlineRevisions); expect(after.teachingSessions).toEqual(before.teachingSessions); expect(after.teachingTimeGroups).toEqual(before.teachingTimeGroups)
+  await openPlan(page); await modal(page).getByRole('button', { name: '未命名課程計畫', exact: true }).click()
+  await modal(page).getByLabel('課程計畫科目', { exact: true }).selectOption(GEO); await modal(page).getByRole('button', { name: '儲存', exact: true }).click()
+  await expect(modal(page).getByRole('alert')).toContainText('不能直接更換科目'); expect(await data(page)).toEqual(after)
+  await modal(page).getByRole('button', { name: '關閉對話框', exact: true }).click()
+  await page.getByRole('dialog', { name: '放棄未儲存變更？', exact: true }).getByRole('button', { name: '放棄變更', exact: true }).click()
+  expect(await data(page)).toEqual(after)
+})
+
+test('R6-1F-R2 Subject deletion lists every plan, protects retain/cancel and deletes only a safe unused bundle', async ({ page }) => {
+  await setup(page, true); let before = await data(page)
+  await page.locator('.sidebar').getByRole('button', { name: /^管理科目/ }).click()
+  const manager = page.getByRole('dialog', { name: '管理科目', exact: true })
+  await manager.getByRole('button', { name: '編輯科目 刪除測試科目', exact: true }).click()
+  await page.setViewportSize({ width: 390, height: 844 })
+  await manager.getByRole('button', { name: '刪除科目', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: '刪除科目與課程計畫', exact: true })
+  for (const name of ['取消', '保留課程計畫', '一併刪除課程計畫']) { const box = await dialog.getByRole('button', { name, exact: true }).boundingBox(); expect(box!.x).toBeGreaterThanOrEqual(0); expect(box!.x + box!.width).toBeLessThanOrEqual(390) }
+  await expect(dialog).toContainText('保留計畫甲'); await expect(dialog).toContainText('保留計畫乙')
+  await dialog.getByRole('button', { name: '保留課程計畫', exact: true }).click(); await expect(dialog.getByRole('alert')).toContainText('本次未變更任何資料')
+  expect(await data(page)).toEqual(before); await dialog.press('Escape'); await expect(dialog).toBeHidden(); expect(await data(page)).toEqual(before)
+  const plans = before.courseOutlines
+  await manager.getByRole('button', { name: '解除目前學制配置', exact: true }).click()
+  await expect(manager.getByRole('button', { name: '解除目前學制配置', exact: true })).toHaveCount(0)
+  before = await data(page); expect(before.courseOutlines).toEqual(plans); expect(before.subjects.some((s: { id: string }) => s.id === UNUSED)).toBe(true)
+  await manager.getByRole('button', { name: '刪除科目', exact: true }).click()
+  await dialog.getByRole('button', { name: '一併刪除課程計畫', exact: true }).click(); await expect(dialog).toBeHidden()
+  const after = await data(page); expect(after.subjects.some((s: { id: string }) => s.id === UNUSED)).toBe(false)
+  expect(after.teachingSessions).toEqual(before.teachingSessions); expect(after.subjects.filter((s: { timetableId: string }) => s.timetableId === 'preview-timetable-b')).toEqual(before.subjects.filter((s: { timetableId: string }) => s.timetableId === 'preview-timetable-b'))
+  await page.reload(); expect(await data(page)).toEqual(after)
+})

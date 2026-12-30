@@ -1,3 +1,4 @@
+import type { TimetableDeletionPreviewV11 } from '../data/timetableDeletionV11'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ConfigureProjectTermV9Input, EmptyProjectV9Input } from '../data/managementV9'
 import type { CopyProjectV8Input } from '../data/projectRuntimeV8'
@@ -20,7 +21,7 @@ const uid = () => crypto.randomUUID?.() ?? `${Date.now()}-${Math.random()}`
  * not mounted by the production entry while Stage 0 keeps active V9 fail-closed.
  */
 export function createFormalProjectTimetableV9Actions(controller: FormalV9Controller, select: Select) {
-  const confirmed = async <T extends Promise<{ selection: FormalProjectTimetableV9Selection }>>(write: T) => {
+  const confirmed = async <T extends Promise<{ selection: FormalProjectTimetableV9Selection }>>(write: T): Promise<Awaited<T>> => {
     const result = await write
     select(result.selection)
     return result
@@ -49,7 +50,7 @@ export function createFormalProjectTimetableV9Actions(controller: FormalV9Contro
         confirmed(controller.updateTimetable(projectId, timetableId, details)),
       copySettings: (projectId: string, timetableId: string, input: FormalTimetableCopyInput) =>
         confirmed(controller.copyTimetableSettings(projectId, timetableId, input)),
-      deletionImpact: (projectId: string, timetableId: string) =>
+      deletionImpact: (projectId: string, timetableId: string): ReturnType<FormalV9Controller['getTimetableImpact']> & { owned?: TimetableDeletionPreviewV11 } =>
         controller.getTimetableImpact(projectId, timetableId),
       delete: (projectId: string, timetableId: string) =>
         confirmed(controller.deleteTimetable(projectId, timetableId, true)),
@@ -61,7 +62,7 @@ type HostView = Pick<V9Host, 'data' | 'status' | 'writable' | 'pending' | 'recei
 
 export function useFormalProjectTimetableV9AdapterFromPort(host: HostView,
   sourcePort: FormalV9HostPort, jsonHost?: V9Host,
-  externalJsonTransfer?: FormalJsonTransfer, externalJsonVersion: 9 | 10 | 11 = 10,
+  externalJsonTransfer?: FormalJsonTransfer, externalJsonVersion: 9 | 10 | 11 | 12 | 13 = 10,
   initialSelection: FormalProjectTimetableV9Selection = { projectId: null, timetableId: null }) {
   const hostRef = useRef(jsonHost)
   hostRef.current = jsonHost

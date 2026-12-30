@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createTeachingHostV11, type V11HostSnapshot } from '../data/teachingHostV11'
+import { v11StorageScope, trackV11Operation } from '../data/v11StorageScope'
 import type { V11Receipt } from '../data/storageV11'
 
 type Store = Pick<Storage, 'getItem' | 'setItem' | 'removeItem' | 'key' | 'length'>
@@ -39,7 +40,8 @@ export function useAppDataV11(storage: Store): {
   useEffect(() => {
     void refresh()
     const onStorage = (event: StorageEvent) => {
-      if (event.key !== null && !event.key.startsWith('aster-timetable-')
+      const scope = v11StorageScope(storage)
+      if (scope ? !scope.acceptsEvent(event.key) : event.key !== null && !event.key.startsWith('aster-timetable-')
         && !event.key.startsWith('toki-v9-') && !event.key.startsWith('toki-v10-')
         && !event.key.startsWith('toki-v11-evidence:')
         && !event.key.startsWith('toki-v11-resolution:')) return
@@ -47,9 +49,10 @@ export function useAppDataV11(storage: Store): {
     }
     window.addEventListener('storage', onStorage)
     return () => { epoch.current += 1; window.removeEventListener('storage', onStorage) }
-  }, [refresh])
+  }, [refresh, storage])
   const run = useCallback(async (operation: (host: ReturnType<typeof createTeachingHostV11>,
     snapshot: V11HostSnapshot) => Promise<V11Receipt>): Promise<V11Receipt> => {
+    return trackV11Operation(storage, async () => {
     const visible = stateRef.current
     if (visible.status !== 'active' || pendingRef.current) throw new Error('v11-host-blocked')
     pendingRef.current = true; setPending(true)
@@ -71,6 +74,7 @@ export function useAppDataV11(storage: Store): {
       throw error
     }
     } finally { pendingRef.current = false; setPending(false) }
-  }, [host, refresh])
+    })
+  }, [host, refresh, storage])
   return { state, host, pending, refresh, run }
 }

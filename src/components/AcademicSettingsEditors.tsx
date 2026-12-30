@@ -1,3 +1,4 @@
+import { SchoolColorInput } from './TraditionalColorInput'
 import { useEffect, useState, type ReactNode } from 'react'
 import type { TeachingUnitDraft } from '../data/academicSettingsV4'
 import type { School, SchoolLevel, SchoolPeriod, TeachingUnit } from '../types'
@@ -57,10 +58,10 @@ export function AcademicSchoolEditor({ school, units, readOnly, unitCreation, on
     <form className="school-editor-heading" onSubmit={(event) => { event.preventDefault(); void run(() => onUpdate(draft)) }}>
       <input aria-label={`${school.name}學校名稱`} value={draft.name}
         onChange={(event) => setDraft({ ...draft, name: event.target.value })} required disabled={readOnly || busy} />
-      <label className="school-color-field"><span>識別色</span><input aria-label={`${school.name}學校識別色`}
-        type="color" value={draft.color} onChange={(event) => setDraft({ ...draft, color: event.target.value })}
+      <label className="school-color-field"><span>識別色</span><SchoolColorInput aria-label={`${school.name}學校識別色`}
+        value={draft.color} onChange={(event) => setDraft({ ...draft, color: event.target.value })}
         disabled={readOnly || busy} /></label>
-      <button type="submit" disabled={readOnly || busy}>儲存學校</button>
+      <button type="submit" className="primary-button" disabled={readOnly || busy}>儲存學校</button>
       <button type="button" className="danger-outline" disabled={readOnly || busy || !onDelete}
         onClick={() => { if (onRequestDelete) onRequestDelete(); else if (onDelete && window.confirm(`確定刪除「${school.name}」？`)) void run(onDelete) }}>刪除</button>
     </form>

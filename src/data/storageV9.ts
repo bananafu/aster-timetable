@@ -1,3 +1,4 @@
+import { hasV12Artifacts } from './v12Keys'
 import type { AppDataV9 } from '../types/v9'
 import { prepareEventDeletionV9, type EventV9DeleteAuthorization } from './eventMutationsV9'
 import type { SubjectMigrationDecisionV9 } from './subjectMigrationCandidateV9'
@@ -426,6 +427,7 @@ async function persistConfirmedV9Raw(storage: Pick<Storage, 'getItem' | 'setItem
   highRiskOperation?: V9BackupOperation): Promise<V9PersistenceReceipt> {
   try {
     return await withV8StorageLock(async () => {
+      if (hasV12Artifacts(storage)) throw new V9PersistenceError('activation-conflict')
       assertSnapshotOwner(expected)
       if (!(await checkV9WriteEvidence(storage, expected.raw, expected.metadataRaw))) {
         throw new V9PersistenceError('activation-conflict')
@@ -442,6 +444,7 @@ async function persistConfirmedV9Raw(storage: Pick<Storage, 'getItem' | 'setItem
       }
       // Every write needs a verified old revision for a crash between the two storage keys.
       // Ordinary writes discard their temporary backup once the new revision is confirmed.
+      if (hasV12Artifacts(storage)) throw new V9PersistenceError('activation-conflict')
       assertSnapshotOwner(expected)
       if (!isAutoBackupStorage(storage)) throw new V9PersistenceError('backup-failure')
       const mutationAttemptId = crypto.randomUUID()
@@ -489,6 +492,7 @@ async function persistConfirmedV9Raw(storage: Pick<Storage, 'getItem' | 'setItem
       }
       // The last asynchronous evidence check may outlive the Host. Recheck ownership
       // and exact bytes before the synchronous document/metadata commit begins.
+      if (hasV12Artifacts(storage)) throw new V9PersistenceError('activation-conflict')
       assertSnapshotOwner(expected)
       if (storage.getItem(APP_DATA_V9_KEY) !== expected.raw
         || storage.getItem(V9_ACTIVATION_KEY) !== expected.metadataRaw) {

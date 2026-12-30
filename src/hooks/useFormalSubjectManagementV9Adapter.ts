@@ -29,6 +29,7 @@ function operationError(cause: unknown): string {
 }
 
 export interface FormalSubjectManagementV9UiPort {
+  subjectPlanDeletion?: FormalV9HostPort['subjectPlanDeletion']
   runtime: 'v9'
   selection: FormalSubjectManagementV9Selection
   view: ReturnType<typeof presentFormalSubjectManagementV9> | null
@@ -145,6 +146,7 @@ export function useFormalSubjectManagementV9Adapter(host: FormalV9HostPort,
   })) ?? [], [view])
 
   return {
+    subjectPlanDeletion: host.subjectPlanDeletion,
     runtime: 'v9', selection, view, schools, teachingUnits,
     pending: host.pending || submitting, writable: Boolean(view?.actions.createCustom.enabled),
     error, success,

@@ -1,3 +1,4 @@
+import { classInTimetable, isTeacherClassView } from './data/classScopeV12'
 import type { ClassV8Draft } from './data/classesV8'
 import { createClassV9, deleteClassV9, getClassV9Impact, updateClassV9 } from './data/managementV9'
 import { isCompatibleAppDataV9 } from './data/validators/v9'
@@ -7,6 +8,7 @@ import type { AppDataV9 } from './types/v9'
 
 export interface FormalClassManagementV9Selection {
   projectId: string | null
+  timetableId?: string | null
   teachingUnitId: string | null
 }
 
@@ -36,6 +38,7 @@ export interface FormalClassOperationAvailability {
 }
 
 export interface FormalClassManagementV9ReadModel {
+  teacherOwned?: boolean
   selection: FormalClassManagementV9Selection
   project: AppDataV9['projects'][number] | null
   teachingUnit: AppDataV9['teachingUnits'][number] | null
@@ -80,11 +83,11 @@ const fail = (code: FormalClassManagementV9ErrorCode, message: string,
   throw new FormalClassManagementV9Error(code, message, impact)
 }
 const cloneSelection = (selection: FormalClassManagementV9Selection): FormalClassManagementV9Selection => ({
-  projectId: selection.projectId, teachingUnitId: selection.teachingUnitId,
+  projectId: selection.projectId, ...(selection.timetableId === undefined ? {} : { timetableId: selection.timetableId }), teachingUnitId: selection.teachingUnitId,
 })
 const sameSelection = (left: FormalClassManagementV9Selection,
   right: FormalClassManagementV9Selection) => left.projectId === right.projectId
-    && left.teachingUnitId === right.teachingUnitId
+    && left.teachingUnitId === right.teachingUnitId && left.timetableId === right.timetableId
 const cloneUnit = (unit: AppDataV9['teachingUnits'][number]) => ({ ...unit,
   periods: unit.periods.map((period) => ({ ...period })), weekCycle: { ...unit.weekCycle },
 })
@@ -113,15 +116,16 @@ export function presentFormalClassManagementV9(document: AppDataV9,
   const teachingUnit = project && selected.teachingUnitId
     ? teachingUnits.find((item) => item.id === selected.teachingUnitId) ?? null : null
   const classes = teachingUnit ? document.classes.filter((item) => item.projectId === project!.id
-    && item.teachingUnitId === teachingUnit.id).map((item) => ({ ...item })) : []
+    && item.teachingUnitId === teachingUnit.id && classInTimetable(document, item, selected.timetableId)).map((item) => ({ ...item })) : []
   const impacts = project ? classes.map((item) => getClassV9Impact(document, project.id, item.id)) : []
   const scopeReason = !project ? '請先選擇有效的 Project。'
     : project.archivedAt ? '封存 Project 為唯讀。'
-      : !teachingUnit ? '請先選擇屬於目前 Project 的 TeachingUnit。' : null
+      : !teachingUnit ? '請先選擇屬於目前 Project 的 TeachingUnit。'
+        : isTeacherClassView(document) && !document.timetables.some((t) => t.id === selected.timetableId && t.projectId === project.id) ? '請先選擇有效教師課表。' : null
   const writeReason = scopeReason ?? hostReason(host)
   const write = availability(!writeReason, writeReason)
   return {
-    selection: selected,
+    teacherOwned: isTeacherClassView(document), selection: selected,
     project: project ? { ...project, term: project.term === null ? null : { ...project.term } } : null,
     teachingUnit: teachingUnit ? cloneUnit(teachingUnit) : null,
     schools, teachingUnits, classes, impacts,
@@ -153,7 +157,7 @@ function requireClass(document: AppDataV9, selection: FormalClassManagementV9Sel
   classId: string) {
   const scope = requireScope(document, selection, true)
   const schoolClass = document.classes.find((item) => item.id === classId
-    && item.projectId === scope.project!.id && item.teachingUnitId === scope.teachingUnit!.id)
+    && item.projectId === scope.project!.id && item.teachingUnitId === scope.teachingUnit!.id && classInTimetable(document, item, selection.timetableId))
   if (!schoolClass) fail('scope-mismatch', 'Class does not belong to the selected Project and TeachingUnit.')
   return { ...scope, schoolClass }
 }
@@ -237,7 +241,7 @@ export function createFormalClassManagementV9Controller(host: FormalV9HostPort,
       return commit((current) => {
         requireScope(current, capturedSelection, true)
         classId = createId()
-        return createClassV9(current, capturedSelection.projectId!, draft, classId)
+        return createClassV9(current, capturedSelection.projectId!, { ...draft, ...(isTeacherClassView(current) ? { timetableId: capturedSelection.timetableId! } : {}) }, classId)
       }, () => ({ classId }))
     },
     update: async (classId, draft) => {

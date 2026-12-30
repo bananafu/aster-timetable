@@ -1,3 +1,4 @@
+import { sumPlannedLessonsV11 } from './outlineLessonPlanningV11'
 import type { OutlineChapterV11, OutlineUnitV11 } from '../types/v11'
 
 /** Presentation: canonical Chapter is the upper unit, canonical Unit is its detailed chapter. */
@@ -10,7 +11,7 @@ export function groupPendingChaptersV11(chapters: OutlineChapterV11[], pending: 
     || selected.some((p) => occupied.has(p.id)) || new Set(pending.map((p) => p.id)).size !== pending.length) {
     throw new Error('請填寫單元名稱並選取尚未分配的章節。')
   }
-  return { chapters: [...chapters, { id, name: name.trim(), note: '', order: chapters.length,
+  return { chapters: [...chapters, { id, name: name.trim(), note: '', order: chapters.length, plannedLessons: sumPlannedLessonsV11(selected),
     units: selected.map((p, order) => ({ ...p, order })) }], pending: pending.filter((p) => !ids.has(p.id)) }
 }
 

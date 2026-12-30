@@ -1,16 +1,22 @@
+import { archiveSubjectV13, relinkPlanSubjectV13, type ArchiveSubjectV13, type RelinkPlanV13 } from './subjectPlansV13'
+import { outlineSubjectIdV13 } from './subjectBindingsV13'
+import { changeOutlineSubjectV12, deleteSubjectPlansV12, type SubjectPlansDeletionV12 } from './subjectPlansV12'
+import { enabledTeachingSubjectsV11, requireTeachingPairV11 } from './teachingClassRelationsV11'
+import { deleteTimetableBundleV11, type TimetableDeletionAuthorizationV11 } from './timetableDeletionV11'
+import { deleteUnusedOutlineV11, type OutlineDeletionAuthorizationV11 } from './outlineDeletionV11'
 import type { AppDataV11 } from '../types/v11'
 import type { AppDataV9 } from '../types/v9'
 import { deleteAcademicResourceV9, type AcademicResourceDeleteAuthorizationV9 } from './managementV9'
 import { managementOperationsV11, mergeManagementV11, type V11ManagementOperation } from './managementV11'
 import { projectV11ToV9 } from './validators/v11'
 import { prepareEventDeletionV9, type EventV9DeleteAuthorization } from './eventMutationsV9'
-import { withV8StorageLock } from './v8Coordination'
+import { withV11StorageLock } from './v11StorageScope'
 import { fingerprintV7Raw } from './activationV8'
 import { checkV11Evidence, persistAppDataV11, type V11Expected, type V11Receipt,
   V11PersistenceError, prepareV11Replacement, importAppDataV11 } from './storageV11'
 import { assignOutlineV11, copyOutlineV11, correctTeachingTimeV11, createOutlineV11,
   createTeachingSessionV11, editTeachingSessionV11, permanentlyDeleteTeachingSessionV11,
-  publishOutlineRevisionV11, renameOutlineV11, relinkTeachingSessionV11, relinkTeachingGroupV11, setManualAllocationV11,
+  publishOutlineRevisionV11, publishLinkedOutlineRevisionV11, renameOutlineV11, relinkTeachingSessionV11, relinkTeachingGroupV11, setManualAllocationV11,
   setTeachingSessionStatusV11, setUnitProgressV11 } from './teachingDomainV11'
 
 type Store = Pick<Storage, 'getItem' | 'setItem' | 'removeItem' | 'key' | 'length'>
@@ -39,7 +45,7 @@ export function createTeachingHostV11(storage: Store) {
   }
   return {
     read,
-    exportVerified: () => withV8StorageLock(async () => {
+    exportVerified: () => withV11StorageLock(storage, async () => {
       const base = await read(), digest = await fingerprintV7Raw(base.expected.raw)
       const after = await read()
       if (after.expected.raw !== base.expected.raw || after.expected.metadataRaw !== base.expected.metadataRaw) throw new Error('stale-export')
@@ -66,6 +72,38 @@ export function createTeachingHostV11(storage: Store) {
       }, snapshot.expected, 'delete-event'),
     createOutline: (snapshot: V11HostSnapshot, input: First<typeof createOutlineV11>) =>
       apply(snapshot, (data) => createOutlineV11(data, input)),
+    // Creation and the explicitly confirmed current-class association share one receipt.
+    createAssignedOutline: (snapshot: V11HostSnapshot, input: First<typeof createOutlineV11>,
+      assignment: Omit<First<typeof assignOutlineV11>, 'outlineId' | 'revisionId'>) => apply(snapshot, (data) =>
+      assignOutlineV11(createOutlineV11(data, input), { ...assignment, outlineId: input.id, revisionId: input.revisionId })),
+    saveLinkedOutline: (snapshot: V11HostSnapshot, input: {
+      outlineId: string; name?: string; subjectId?: string; expectedRaw: string; confirmed: true
+      relink?: RelinkPlanV13
+      revision?: First<typeof publishOutlineRevisionV11>
+    }) => persistAppDataV11(storage, snapshot.data, (data) => {
+      const outline = data.courseOutlines.find((item) => item.id === input.outlineId)
+      if (!outline || JSON.stringify(outline) !== input.expectedRaw || input.confirmed !== true) throw new Error('stale-outline')
+      if (data.projects.find((project) => project.id === outline.projectId)?.archivedAt) throw new Error('archived-project')
+      const scoped = input.subjectId && input.subjectId !== outlineSubjectIdV13(data, outline)
+        ? data.schemaVersion === 13 && input.relink ? relinkPlanSubjectV13(data, input.relink) : changeOutlineSubjectV12(data, { ...input, subjectId: input.subjectId }) : data
+      const named = input.name === undefined ? scoped : renameOutlineV11(scoped, { ...input, expectedRaw: JSON.stringify(scoped.courseOutlines.find((o) => o.id === outline.id)), name: input.name })
+      if (input.revision && input.revision.outlineId !== input.outlineId) throw new Error('invalid-outline-scope')
+      return input.revision ? publishLinkedOutlineRevisionV11(named, { ...input.revision, idForAssignment: () => crypto.randomUUID() }) : named
+    }, snapshot.expected, input.subjectId && snapshot.data.courseOutlines.some((o) => o.id === input.outlineId && outlineSubjectIdV13(snapshot.data, o) !== input.subjectId) ? snapshot.data.schemaVersion === 13 ? 'relink-outline-subject' : 'change-outline-subject' : 'ordinary-update'),
+    archiveSubject: (snapshot: V11HostSnapshot, input: ArchiveSubjectV13) => persistAppDataV11(storage, snapshot.data, (data) => archiveSubjectV13(data, input), snapshot.expected, 'archive-subject'),
+    deleteSubjectPlans: (snapshot: V11HostSnapshot, input: SubjectPlansDeletionV12) => persistAppDataV11(storage, snapshot.data, (data) => deleteSubjectPlansV12(data, input), snapshot.expected, 'delete-subject-outlines'),
+    createScopedOutline: (snapshot: V11HostSnapshot, input: First<typeof createOutlineV11>, assignments: Array<Omit<First<typeof assignOutlineV11>, 'outlineId' | 'revisionId'>>) => apply(snapshot, (data) => {
+      if (!enabledTeachingSubjectsV11(data, input.projectId, input.timetableId).some((s) => s.id === input.subjectId)) throw new Error('請選擇目前教師已啟用的科目。')
+      assignments.forEach((a) => { if (a.scope.subjectId !== input.subjectId || a.scope.projectId !== input.projectId || a.scope.timetableId !== input.timetableId) throw new Error('invalid-outline-scope'); requireTeachingPairV11(data, a.scope) })
+      return assignments.reduce((next, a) => assignOutlineV11(next, { ...a, outlineId: input.id, revisionId: input.revisionId }), createOutlineV11(data, input))
+    }),
+    assignTeachingOutlines: (snapshot: V11HostSnapshot, inputs: Array<First<typeof assignOutlineV11>>) => apply(snapshot, (data) => {
+      inputs.forEach((a) => requireTeachingPairV11(data, a.scope)); return inputs.reduce((next, a) => assignOutlineV11(next, a), data)
+    }),
+    deleteTimetable: (snapshot: V11HostSnapshot, authorization: TimetableDeletionAuthorizationV11) =>
+      persistAppDataV11(storage, snapshot.data, (data) => deleteTimetableBundleV11(data, authorization), snapshot.expected, 'delete-timetable'),
+    deleteOutline: (snapshot: V11HostSnapshot, authorization: OutlineDeletionAuthorizationV11) =>
+      persistAppDataV11(storage, snapshot.data, (data) => deleteUnusedOutlineV11(data, authorization), snapshot.expected, 'delete-course-outline'),
     renameOutline: (snapshot: V11HostSnapshot, input: First<typeof renameOutlineV11>) =>
       apply(snapshot, (data) => renameOutlineV11(data, input)),
     // A name and content edit share one backup, CAS and receipt.

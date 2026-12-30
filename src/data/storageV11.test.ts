@@ -65,7 +65,7 @@ describe('V11 fixture-only activation and cross-version safety', () => {
     empty.setItem('aster-timetable-data-v8', 'late old writer bytes')
     expect((await checkV11Evidence(empty)).status).toBe('source-changed')
   })
-  it('migrates a disposable V10 source without altering its bytes and blocks production mount', async () => {
+  it('migrates a disposable V10 source without altering its bytes and requires explicit V12 upgrade without mounting a V11 writer', async () => {
     const store = memoryStorage()
     await readyTeachingV10(store)
     const before = await checkV10Evidence(store)
@@ -76,7 +76,7 @@ describe('V11 fixture-only activation and cross-version safety', () => {
     expect((await checkV10Evidence(store)).raw).toBe(before.raw)
     expect((await checkV10Evidence(store)).metadataRaw).toBe(before.metadataRaw)
     expect(await exportV11ExactJson(store)).toBe(first.raw)
-    expect((await inspectFormalRuntime(store)).runtime).toBe('blocked-v11')
+    expect((await inspectFormalRuntime(store)).runtime).toBe('upgrade-v11')
   })
 
   it('detects an actual V10 writer after V11 has new history and refuses further V11 writes', async () => {

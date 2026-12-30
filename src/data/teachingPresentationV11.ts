@@ -1,16 +1,18 @@
+import { outlineSubjectIdV13 } from './subjectBindingsV13'
+export { selectTeachingClassPairsV11 } from './teachingClassRelationsV11'
+import { classInTimetable } from './classScopeV12'
+import { activeOutlineAssignmentV11, linkedOutlineAssignmentsV11, outlineAssignmentSnapshotIdsV11, outlineUnitStateV11 } from './outlineAssignmentsV11'
+import { displayPlannedLessonSumV11 } from './outlineLessonPlanningV11'
 import type { TeachingSessionLessonRefV10 } from '../types/v10'
 import type { AppDataV11, ClassOutlineAssignmentV11, TeachingSessionV11,
   OutlineChapterV11, UnitStatusV11 } from '../types/v11'
-import { classTeachingSessionsV11, projectTeachingStatisticsV11 } from './teachingDomainV11'
+import { classTeachingSessionsV11, projectTeachingStatisticsV11, sumTeachingAmountsV11 } from './teachingDomainV11'
 
 const refKey = (ref: TeachingSessionLessonRefV10) => JSON.stringify([ref.kind, ref.lessonId,
   ref.occurrenceDate, ref.overrideId ?? null])
-const activeAssignment = (data: AppDataV11, classId: string, subjectId: string, date: string) =>
-  data.classOutlineAssignments.find((a) => a.classId === classId && a.subjectId === subjectId
-    && a.effectiveStart <= date && (!a.effectiveEnd || a.effectiveEnd >= date))
 
 export function previewOutlineBatchV11(data: AppDataV11, outlineId: string,
-  chapters: OutlineChapterV11[]) {
+  chapters: OutlineChapterV11[], date?: string) {
   const outline = data.courseOutlines.find((x) => x.id === outlineId)
   if (!outline) return null
   const current = data.outlineRevisions.find((x) => x.id === outline.currentRevisionId)
@@ -19,62 +21,89 @@ export function previewOutlineBatchV11(data: AppDataV11, outlineId: string,
   return { outlineId, expectedRevisionId: outline.currentRevisionId,
     chapterCount: chapters.length, unitCount: chapters.reduce((sum, c) => sum + c.units.length, 0),
     removedNodeIds: [...oldIds].filter((id) => !newIds.has(id)),
-    affectedClassIds: [...new Set(data.classOutlineAssignments.filter((a) => a.outlineId === outlineId)
+    affectedClassIds: [...new Set((date ? linkedOutlineAssignmentsV11(data, outlineId, date) : data.classOutlineAssignments.filter((a) => a.outlineId === outlineId))
       .map((a) => a.classId))] }
 }
 
 export function projectClassWorkspaceV11(data: AppDataV11, input: {
   projectId: string; timetableId: string; classId: string; date: string
 }) {
-  const schoolClass = data.classes.find((x) => x.id === input.classId && x.projectId === input.projectId)
+  const schoolClass = data.classes.find((x) => x.id === input.classId && x.projectId === input.projectId && classInTimetable(data, x, input.timetableId))
   if (!schoolClass) return null
-  const subjects = data.subjects.filter((subject) => subject.projectId === input.projectId
+  const subjects = data.subjects.filter((subject) => !subject.archivedAt && subject.projectId === input.projectId
     && subject.timetableId === input.timetableId
     && data.teachingUnitSubjects.some((r) => r.teachingUnitId === schoolClass.teachingUnitId
       && r.subjectId === subject.id))
   return { classId: input.classId, subjects: subjects.map((subject) => {
-    const assignment = activeAssignment(data, input.classId, subject.id, input.date)
+    const assignment = activeOutlineAssignmentV11(data, { ...input, subjectId: subject.id, teachingUnitId: schoolClass.teachingUnitId }, input.date)
     const revision = data.outlineRevisions.find((x) => x.id === assignment?.revisionId)
-    const states = data.unitProgressStates.filter((s) => s.kind === 'outline-unit'
-      && s.assignmentId === assignment?.id)
-    const summary = states.flatMap((s) => s.kind === 'outline-unit' && s.status === 'in-progress'
-      ? [s.unitId] : [])
+    const snapshotIds = assignment ? outlineAssignmentSnapshotIdsV11(data, assignment) : new Set<string>()
+    const stateFor = (unitId: string) => assignment ? outlineUnitStateV11(data, assignment, unitId) : undefined
+    const summary = revision?.chapters.flatMap((chapter) => chapter.units.filter((unit) => stateFor(unit.id)?.status === 'in-progress').map((unit) => unit.id)) ?? []
     const statistics = projectTeachingStatisticsV11(data, { projectId: input.projectId,
       timetableId: input.timetableId, classId: input.classId, subjectId: subject.id })
     return { subjectId: subject.id, name: subject.name, assignmentId: assignment?.id ?? null,
       outlineId: assignment?.outlineId ?? null, revisionId: assignment?.revisionId ?? null,
       chapters: revision?.chapters.map((chapter) => ({ ...chapter,
-        unitPlannedSum: chapter.units.reduce((sum, u) => sum + (u.plannedLessons ?? 0), 0),
-        actual: statistics.chapters.find((x) => x.assignmentId === assignment?.id
-          && x.chapterId === chapter.id) ?? null,
+        unitPlannedSum: displayPlannedLessonSumV11(chapter.units),
+        actual: sumTeachingAmountsV11(statistics.chapters.filter((x) => snapshotIds.has(x.assignmentId) && x.chapterId === chapter.id)),
         units: chapter.units.map((unit) => ({ ...unit,
-          status: states.find((s) => s.kind === 'outline-unit' && s.unitId === unit.id)?.status
+          status: stateFor(unit.id)?.status
             ?? 'unknown' as UnitStatusV11 | 'unknown',
-          actual: statistics.units.find((x) => x.assignmentId === assignment?.id && x.unitId === unit.id)
-            ?? null })) })) ?? [],
+          actual: sumTeachingAmountsV11(statistics.units.filter((x) => snapshotIds.has(x.assignmentId) && x.unitId === unit.id)) })) })) ?? [],
       inProgressUnitIds: summary, statistics,
       recentSessions: classTeachingSessionsV11(data, { projectId: input.projectId,
         timetableId: input.timetableId, classId: input.classId, subjectId: subject.id }).slice(0, 5) }
   }) }
 }
 
+type ComparisonScopeV11 = { projectId: string; timetableId: string; subjectId: string; classIds: string[]; date: string }
+
+function comparisonAssignmentsV11(data: AppDataV11, input: ComparisonScopeV11) {
+  return [...new Set(input.classIds)].map((classId) => {
+    const schoolClass = data.classes.find((c) => c.id === classId && c.projectId === input.projectId && classInTimetable(data, c, input.timetableId))
+    const unit = data.teachingUnits.find((u) => u.id === schoolClass?.teachingUnitId)
+    if (!schoolClass || !unit) return undefined
+    const date = input.date < unit.startDate ? unit.startDate : input.date > unit.endDate ? unit.endDate : input.date
+    return activeOutlineAssignmentV11(data, { ...input, classId, teachingUnitId: schoolClass.teachingUnitId }, date)
+  })
+}
+
+/** Only plans currently assigned within the comparison scope are selectable. */
+export function comparisonOutlinesV11(data: AppDataV11, input: ComparisonScopeV11) {
+  const ids = new Set(comparisonAssignmentsV11(data, input).map((a) => a?.outlineId))
+  return data.courseOutlines.filter((o) => o.projectId === input.projectId && o.timetableId === input.timetableId
+    && outlineSubjectIdV13(data, o) === input.subjectId && ids.has(o.id))
+}
+
+/** Historical revisions contribute options only when a compared class still actively uses them. */
+export function comparisonChaptersV11(data: AppDataV11, input: ComparisonScopeV11 & { outlineId: string }) {
+  const revisionIds = new Set(comparisonAssignmentsV11(data, input).filter((a) => a?.outlineId === input.outlineId).map((a) => a!.revisionId))
+  const chapters = new Map<string, OutlineChapterV11>()
+  // Canonical revision order gives current names/order priority without name-based merging.
+  for (const revision of data.outlineRevisions.filter((r) => r.outlineId === input.outlineId && revisionIds.has(r.id))) {
+    for (const chapter of revision.chapters) {
+      const units = new Map(chapters.get(chapter.id)?.units.map((u) => [u.id, u]))
+      chapter.units.forEach((u) => units.set(u.id, { ...u }))
+      chapters.set(chapter.id, { ...chapter, units: [...units.values()].sort((a, b) => a.order - b.order) })
+    }
+  }
+  return [...chapters.values()].sort((a, b) => a.order - b.order)
+}
+
+export const comparisonNodeValueV11 = (outlineId: string, kind: 'chapter' | 'unit', id: string) =>
+  JSON.stringify([outlineId, kind, id])
+
 /** Comparison is identity-based. Different outlines are intentionally not aligned by name. */
 export function compareClassesV11(data: AppDataV11, input: {
   projectId: string; timetableId: string; subjectId: string; classIds: string[]; date: string
 }) {
-  const assignments = input.classIds.map((classId) => data.classOutlineAssignments.find((a) =>
-    a.projectId === input.projectId && a.timetableId === input.timetableId
-    && a.classId === classId && a.subjectId === input.subjectId
-    && a.effectiveStart <= input.date && (!a.effectiveEnd || a.effectiveEnd >= input.date)))
+  const assignments = comparisonAssignmentsV11(data, input)
   const outlineId = assignments[0]?.outlineId
   if (!outlineId || assignments.some((x) => !x || x.outlineId !== outlineId)) {
     return { comparable: false as const, reason: 'different-outline-or-unassigned' as const, rows: [] }
   }
-  const units = new Map<string, string>()
-  for (const assignment of assignments as ClassOutlineAssignmentV11[]) {
-    const revision = data.outlineRevisions.find((x) => x.id === assignment.revisionId)
-    for (const chapter of revision?.chapters ?? []) for (const unit of chapter.units) units.set(unit.id, unit.name)
-  }
+  const units = new Map(comparisonChaptersV11(data, { ...input, outlineId }).flatMap((chapter) => chapter.units.map((unit) => [unit.id, unit.name] as const)))
   const statistics = new Map((assignments as ClassOutlineAssignmentV11[]).map((assignment) =>
     [assignment.id, projectTeachingStatisticsV11(data, { ...input, classId: assignment.classId })]))
   return { comparable: true as const, outlineId,
@@ -82,13 +111,13 @@ export function compareClassesV11(data: AppDataV11, input: {
       classes: (assignments as ClassOutlineAssignmentV11[]).map((assignment) => {
         const unit = data.outlineRevisions.find((r) => r.id === assignment.revisionId)?.chapters
           .flatMap((c) => c.units).find((u) => u.id === unitId)
-        const actual = statistics.get(assignment.id)!.units
-          .find((u) => u.assignmentId === assignment.id && u.unitId === unitId)
+        const snapshotIds = outlineAssignmentSnapshotIdsV11(data, assignment)
+        const actual = sumTeachingAmountsV11(statistics.get(assignment.id)!.units
+          .filter((u) => snapshotIds.has(u.assignmentId) && u.unitId === unitId))
         return { classId: assignment.classId, assignmentId: assignment.id,
         applicable: !!unit, plannedLessons: unit?.plannedLessons ?? null,
         actualLessons: actual?.lessons.display ?? '0.00',
-        status: data.unitProgressStates.find((s) => s.kind === 'outline-unit'
-          && s.assignmentId === assignment.id && s.unitId === unitId)?.status ?? 'unknown' }
+        status: outlineUnitStateV11(data, assignment, unitId)?.status ?? 'unknown' }
       }) })) }
 }
 

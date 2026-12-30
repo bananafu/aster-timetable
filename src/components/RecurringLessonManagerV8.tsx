@@ -141,7 +141,7 @@ export function RecurringLessonManagerV8({ data, setData, status, persistence, w
         <option value="every">每週</option>{units.find((item) => item.id === fields.teachingUnitId)?.weekCycle.enabled
           && <><option value="A">A 週</option><option value="B">B 週</option></>}</select></label>
       <label>教室<input value={fields.room} onChange={(event) => setFields({ ...fields, room: event.target.value })} /></label>
-      <button type="submit" disabled={!canWrite}>{mode === 'create' ? '建立固定課程' : '儲存固定課程'}</button>
+      <button type="submit" className="primary-button" disabled={!canWrite}>{mode === 'create' ? '建立固定課程' : '儲存固定課程'}</button>
     </form>}
     <button type="button" onClick={() => { if (discard()) onClose() }}>完成</button>
     {error && <p role="alert" className="form-error">{error}</p>}

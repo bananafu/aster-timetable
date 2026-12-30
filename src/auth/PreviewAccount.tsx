@@ -15,8 +15,18 @@ function readLocalMode(store: Pick<Storage, 'getItem'>): boolean {
   try { return store.getItem(LOCAL_MODE_KEY) === '1' } catch { return false }
 }
 
-export function PreviewAccountGate({ children, adapter, store = localStorage }: {
-  children: ReactNode
+export interface PreviewAccountSession {
+  ready: boolean
+  user: AuthIdentity | null
+  workspaceRequested: boolean
+  welcome: ReactNode
+  returnToWelcome: () => Promise<void>
+}
+export function PreviewAccountGate({ children, adapter, store = localStorage, renderSession, onIdentityObserved, onEnterLocal }: {
+  children?: ReactNode
+  renderSession?: (session: PreviewAccountSession) => ReactNode
+  onIdentityObserved?: (user: AuthIdentity | null) => void
+  onEnterLocal?: (enter: () => void) => void
   adapter?: AuthAdapter
   store?: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
 }) {
@@ -30,6 +40,7 @@ export function PreviewAccountGate({ children, adapter, store = localStorage }: 
   const hadUser = useRef(false)
 
   useEffect(() => auth.subscribe((next) => {
+    onIdentityObserved?.(next)
     if (hadUser.current && !next) {
       setForceWelcome(true)
       setLocalMode(false)
@@ -50,7 +61,7 @@ export function PreviewAccountGate({ children, adapter, store = localStorage }: 
     else hadUser.current = false
     setUser(next)
     setReady(true)
-  }, () => { setUser(null); setForceWelcome(true); setReady(true); setError('登入工作階段無法確認，請重新登入。') }), [auth, store])
+  }, () => { onIdentityObserved?.(null); setUser(null); setForceWelcome(true); setReady(true); setError('登入工作階段無法確認，請重新登入。') }), [auth, store, onIdentityObserved])
 
   const signIn = async () => {
     if (busy || !auth.configured) return
@@ -79,18 +90,26 @@ export function PreviewAccountGate({ children, adapter, store = localStorage }: 
     try { store.setItem(LOCAL_MODE_KEY, '1') } catch { /* Local mode remains usable this session. */ }
     setLocalMode(true); setForceWelcome(false); setError(null)
   }
+  const returnToWelcome = async () => {
+    if (user) { await signOut(); return }
+    setLocalMode(false); setForceWelcome(true)
+    try { store.removeItem(LOCAL_MODE_KEY) }
+    catch { setError('無法保存歡迎頁偏好；本次仍會顯示歡迎頁。') }
+  }
   const account = { user, configured: auth.configured, busy, error, signIn, signOut }
-  return <AccountContext.Provider value={account}>
-    {!ready ? <main className="account-welcome" role="status">正在確認登入狀態…</main>
-      : user || localMode && !forceWelcome ? children
-        : <main className="account-welcome"><section className="account-welcome-card">
+  const welcome = <main className="account-welcome"><section className="account-welcome-card">
           <div className="brand-mark" role="img" aria-label="Toki 品牌標誌">T</div>
           <h1>Toki</h1>
           <p>教學工作空間</p>
           <button type="button" className="primary-button" disabled={!auth.configured || busy} onClick={() => { void signIn() }}>使用 Google 帳戶登入</button>
-          <button type="button" disabled={busy} onClick={enterLocal}>使用本機模式</button>
+          <button type="button" disabled={busy} onClick={() => onEnterLocal ? onEnterLocal(enterLocal) : enterLocal()}>使用本機模式</button>
           {!auth.configured && <p role="status">尚未設定 Firebase，仍可使用本機模式。</p>}
           {error && <p role="alert">{error}</p>}
-        </section></main>}
+        </section></main>
+  const workspaceRequested = Boolean(user || localMode && !forceWelcome)
+  return <AccountContext.Provider value={account}>
+    {renderSession ? renderSession({ ready, user, workspaceRequested, welcome, returnToWelcome })
+      : !ready ? <main className="account-welcome" role="status">正在確認登入狀態…</main>
+        : workspaceRequested ? children : welcome}
   </AccountContext.Provider>
 }

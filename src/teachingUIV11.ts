@@ -1,3 +1,4 @@
+import { classInTimetable } from './data/classScopeV12'
 import type { ReactNode } from 'react'
 import type { ScheduleViewPreference } from './lib/scheduleDisplay'
 import type { ScheduleDisplayOccurrence } from './lib/scheduleDisplay'
@@ -33,7 +34,7 @@ export function teachingTodayV11() {
 }
 export function teachingScopeV11(data: AppDataV11, projectId: string, timetableId: string,
   classId: string, subjectId: string): TeachingScopeV11 | null {
-  const schoolClass = data.classes.find((c) => c.id === classId && c.projectId === projectId)
+  const schoolClass = data.classes.find((c) => c.id === classId && c.projectId === projectId && classInTimetable(data, c, timetableId))
   if (!schoolClass || !data.subjects.some((s) => s.id === subjectId && s.projectId === projectId
     && s.timetableId === timetableId) || !data.teachingUnitSubjects.some((r) =>
     r.subjectId === subjectId && r.teachingUnitId === schoolClass.teachingUnitId)) return null

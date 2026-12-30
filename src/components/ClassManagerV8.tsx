@@ -103,7 +103,7 @@ export function ClassManagerV8({ data, setData, status, persistence, writable, o
         <label>年級<input type="number" value={draft.grade ?? ''} disabled={!canWrite} onChange={(event) => setDraft({ ...draft, grade: event.target.value ? Number(event.target.value) : undefined })} /></label>
         <label>班號<input type="number" value={draft.classNumber ?? ''} disabled={!canWrite} onChange={(event) => setDraft({ ...draft, classNumber: event.target.value ? Number(event.target.value) : undefined })} /></label>
         <label>預設教室<input value={draft.room ?? ''} disabled={!canWrite} onChange={(event) => setDraft({ ...draft, room: event.target.value })} /></label>
-        <button type="submit" disabled={!canWrite}>{editingId ? '儲存班級' : '新增班級'}</button>
+        <button type="submit" className={editingId ? "primary-button" : "secondary-button"} disabled={!canWrite}>{editingId ? '儲存班級' : '新增班級'}</button>
       </form>}
     {onClose && <button type="button" onClick={close}>完成</button>}
     {error && <p role="alert" className="form-error">{error}</p>}

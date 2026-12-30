@@ -1,3 +1,5 @@
+import { isTeacherClassView } from './classScopeV12'
+import { deriveLegacyEventOwnershipV8 } from './eventOwnershipV8'
 import type { AppDataV9, SubjectV9 } from '../types/v9'
 import type { SchoolLevel, TeachingUnitSubject } from '../types'
 import type { NewProjectInput } from './projectRuntime'
@@ -122,7 +124,7 @@ function normalizeSubjectDraft(draft: SubjectDraftV9): SubjectDraftV9 {
 function assertUniqueTeacherSubject(data: AppDataV9, projectId: string, timetableId: string,
   draft: SubjectDraftV9, exceptId?: string, combinedError = false): void {
   const subjects = data.subjects.filter((item) => item.id !== exceptId
-    && item.projectId === projectId && item.timetableId === timetableId)
+    && item.projectId === projectId && item.timetableId === timetableId && !item.archivedAt)
   const name = subjects.find((item) => normalizeSubjectText(item.name) === normalizeSubjectText(draft.name))
   if (combinedError && name) fail('duplicate-subject', 'Name or short name already exists in this teacher Timetable.', {
     existingSubject: cloneSubject(name),
@@ -142,7 +144,7 @@ function assertUniqueTeacherSubject(data: AppDataV9, projectId: string, timetabl
 export function listTeacherSubjectsV9(data: AppDataV9, projectId: string, timetableId: string): SubjectV9[] {
   valid(data)
   timetable(data, projectId, timetableId)
-  return data.subjects.filter((item) => item.projectId === projectId && item.timetableId === timetableId)
+  return data.subjects.filter((item) => item.projectId === projectId && item.timetableId === timetableId && !item.archivedAt)
 }
 export function createTeacherSubjectV9(data: AppDataV9, projectId: string, timetableId: string,
   draft: SubjectDraftV9, id: string): AppDataV9 {
@@ -380,6 +382,18 @@ export function createTeachingUnitV9(data: AppDataV9, projectId: string,
 export function createTeacherTimetableV9(data: AppDataV9, projectId: string,
   details: TimetableV8Details, id: string): AppDataV9 {
   valid(data)
+  if (isTeacherClassView(data)) {
+    const project = data.projects.find((p) => p.id === projectId && !p.archivedAt)
+    if (!project || !idAvailable(data, id) || !details.name?.trim() || !details.teacherName?.trim()) fail('invalid-timetable', '課表資料或專案無效。')
+    const next = { ...data, timetables: [...data.timetables, { id, projectId, name: details.name.trim(), teacherName: details.teacherName.trim() }] }
+    next.events = data.events.map((e) => {
+      if (e.ownershipStatus !== 'unresolved' || e.projectId !== projectId) return e
+      const derived = deriveLegacyEventOwnershipV8(next, e)
+      return { ...e, ownershipIssue: derived.ownershipStatus === 'resolved'
+        ? { reason: 'requires-confirmation' as const, candidateTimetableIds: [derived.timetableId] } : derived.ownershipIssue }
+    })
+    return safe(data, next)
+  }
   if (data.projects.some((item) => item.id === projectId && item.term === null)) {
     if (data.projects.find((item) => item.id === projectId)?.archivedAt || !idAvailable(data, id)
       || !details.name?.trim() || !details.teacherName?.trim()) fail('invalid-timetable', 'Invalid Timetable or Project.')
@@ -404,6 +418,10 @@ export function updateTeacherTimetableV9(data: AppDataV9, projectId: string, tim
 export function duplicateTeacherTimetableV9(data: AppDataV9, projectId: string, sourceId: string,
   id: string, details?: TimetableV8Details): AppDataV9 {
   valid(data)
+  if (isTeacherClassView(data)) {
+    const source = timetable(data, projectId, sourceId)
+    return createTeacherTimetableV9(data, projectId, details ?? { name: `${source.name}（副本）`, teacherName: source.teacherName! }, id)
+  }
   if (data.projects.some((item) => item.id === projectId && item.term === null)) {
     const source = timetable(data, projectId, sourceId)
     if (!source.teacherName) fail('invalid-timetable', 'Source teacher name is unresolved.')

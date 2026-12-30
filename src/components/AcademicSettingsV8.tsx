@@ -1,3 +1,4 @@
+import { SchoolColorInput } from './TraditionalColorInput'
 import { useEffect, useState, type Dispatch, type FormEvent, type SetStateAction } from 'react'
 import type { AppDataV8, SchoolLevel } from '../types'
 import type { AppDataV8Persistence, AppDataV8RuntimeStatus } from '../hooks/useAppDataV8'
@@ -11,7 +12,7 @@ type Props = { data: AppDataV8; setData: Dispatch<SetStateAction<AppDataV8>>; st
   persistence: AppDataV8Persistence; writable: boolean; exportLocalJson: () => string;
   onExport?: (raw: string) => void; onClose: () => void }
 type Mode = 'school' | 'unit' | null
-const blankSchool = (): SchoolV8Draft => ({ name: '', color: '#A5A051' })
+const blankSchool = (): SchoolV8Draft => ({ name: '', color: '#005CAF' })
 const blankUnit = (schoolId = ''): TeachingUnitV8Draft => ({ schoolId, name: '', schoolLevel: 'senior-high',
   startDate: '', endDate: '', periods: [{ id: 1, order: 1, label: '第 1 節', startTime: '08:10', endTime: '09:00' }],
   weekCycle: { enabled: true, anchorDate: '', anchorPattern: 'A' } })
@@ -110,7 +111,7 @@ export function AcademicSettingsV8({ data, setData, status, persistence, writabl
       <div className="settings-breadcrumb full"><button type="button" onClick={() => { if (discard()) setMode(null) }}><ChevronLeft size={15} />返回設定清單</button></div>
       <h3 className="full">{editingId ? '編輯' : '新增'}{mode === 'school' ? '學校' : '任教單位'}</h3>
       {mode === 'school' ? <><label>學校名稱<input required value={schoolDraft.name} onChange={(event) => setSchoolDraft({ ...schoolDraft, name: event.target.value })} /></label>
-        <label>學校顏色<input type="color" value={schoolDraft.color} onChange={(event) => setSchoolDraft({ ...schoolDraft, color: event.target.value })} /></label></>
+        <label>學校顏色<SchoolColorInput value={schoolDraft.color} onChange={(event) => setSchoolDraft({ ...schoolDraft, color: event.target.value })} /></label></>
         : <><label>所屬學校<select value={unitDraft.schoolId} onChange={(event) => setUnitDraft({ ...unitDraft, schoolId: event.target.value })}>
           {schools.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
           <label>任教單位名稱<input required value={unitDraft.name} onChange={(event) => setUnitDraft({ ...unitDraft, name: event.target.value })} /></label>

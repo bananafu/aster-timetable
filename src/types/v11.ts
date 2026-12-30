@@ -14,7 +14,9 @@ export interface CourseOutlineV11 {
   name?: string
   projectId: string
   timetableId: string
+  /** V13 immutable origin; current Subject is resolved exclusively from the binding pointer. */
   subjectId: string
+  currentSubjectBindingId?: string
   currentRevisionId: string
   createdAt: string
 }
@@ -36,6 +38,7 @@ export interface ClassOutlineAssignmentV11 extends TeachingScopeV11 {
   id: string
   outlineId: string
   revisionId: string
+  subjectBindingId?: string
   effectiveStart: string
   effectiveEnd?: string
   createdAt: string
@@ -106,9 +109,11 @@ export interface TeachingTimeGroupV11 extends TeachingScopeV11 {
 }
 
 export type AppDataV11 = Omit<AppDataV10, 'schemaVersion' | 'unitProgressStates' | 'teachingSessions'> & {
-  schemaVersion: 11
+  /** One teaching Host supports the versioned V11/V12/V13 contracts. */
+  schemaVersion: 11 | 12 | 13
   unitProgressStates: UnitProgressStateV11[]
   teachingSessions: TeachingSessionV11[]
+  outlineSubjectBindings?: OutlineSubjectBindingV13[]
   courseOutlines: CourseOutlineV11[]
   outlineRevisions: OutlineRevisionV11[]
   classOutlineAssignments: ClassOutlineAssignmentV11[]
@@ -127,3 +132,14 @@ export interface TeachingDraftLocalV1 {
   baseRevision: number; baseDigest: string; lessonSourceDigest: string | null
   updatedAt: string; payload: Record<string, unknown>
 }
+
+export type AppDataV12 = AppDataV11 & { schemaVersion: 12; classes: Array<AppDataV11['classes'][number] & { timetableId: string }> }
+
+export interface OutlineSubjectBindingV13 {
+  id: string; outlineId: string; subjectId: string | null; previousBindingId: string | null
+  effectiveFrom: string | null; createdAt: string
+}
+export type AppDataV13 = AppDataV11 & { schemaVersion: 13; outlineSubjectBindings: OutlineSubjectBindingV13[];
+  courseOutlines: Array<CourseOutlineV11 & { currentSubjectBindingId: string }>;
+  classOutlineAssignments: Array<ClassOutlineAssignmentV11 & { subjectBindingId: string }>;
+  classes: Array<AppDataV11['classes'][number] & { timetableId: string }> }

@@ -1,3 +1,4 @@
+import { structuredClassIdentity } from '../classScopeV12'
 import type { AppDataV4, DataOrigin, RecurringLesson, SchoolPeriod } from '../../types'
 
 type UnknownRecord = Record<string, unknown>
@@ -97,7 +98,7 @@ function validateAppDataV4(value: unknown, allowLegacyTimeGranularity = false): 
       && optionalText(item.room) && origin(item.origin)
   })) return false
   const structuredClasses = data.classes.filter((item) => item.grade !== undefined && item.classNumber !== undefined)
-  if (!unique(structuredClasses, (item) => `${item.teachingUnitId}:${item.grade}:${item.classNumber}`)) return false
+  if (!unique(structuredClasses, (item) => structuredClassIdentity(data, item))) return false
 
   if (!data.recurringLessons.every((item) => {
     const unit = units.get(item.teachingUnitId)

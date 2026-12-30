@@ -1,3 +1,4 @@
+import type { TimetableDeletionPreviewV11 } from '../data/timetableDeletionV11'
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { Check, ChevronDown } from 'lucide-react'
 import type { Timetable } from '../types'
@@ -109,7 +110,7 @@ interface InfoDialogProps {
   defaultDate: string
   error: string
   submitting: boolean
-  deleteImpact: { lessons: number; overrides: number; oneOffLessons: number }
+  deleteImpact: { lessons: number; overrides: number; oneOffLessons: number; owned?: TimetableDeletionPreviewV11 }
   onEdit: (details: TimetableDetails) => void
   onCopy: (details: TimetableCopyDetails) => void
   onDelete: () => void
@@ -131,13 +132,19 @@ export function TimetableInfoDialog({ timetable, defaultDate, error, submitting,
   const inputRef = useRef<HTMLInputElement>(null)
   const deleteTriggerRef = useRef<HTMLButtonElement>(null)
   const deleteConfirmRef = useRef<HTMLButtonElement>(null)
-  useEffect(() => { if (deleteOpen) deleteConfirmRef.current?.focus() }, [deleteOpen])
+  const cancelDeleteRef = useRef<HTMLButtonElement>(null)
+  const ownedDeletion = deleteImpact.owned
+  useEffect(() => { if (deleteOpen) {
+    if (ownedDeletion) queueMicrotask(() => cancelDeleteRef.current?.focus())
+    else deleteConfirmRef.current?.focus()
+  } }, [deleteOpen, ownedDeletion])
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null
     inputRef.current?.focus()
     const trapTab = (event: KeyboardEvent) => {
       if (event.key !== 'Tab') return
       const dialog = inputRef.current?.closest('[role="dialog"]')
+      if ([...document.querySelectorAll('[role="dialog"]')].at(-1) !== dialog) return
       const focusable = [...(dialog?.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled)') ?? [])]
       if (!focusable.length) return
       const first = focusable[0]
@@ -158,7 +165,7 @@ export function TimetableInfoDialog({ timetable, defaultDate, error, submitting,
     onClose()
   }
   const canCopy = Boolean(timetable.teacherName?.trim()) && !timetable.teacherNamePending
-  const locked = submitting || readOnly
+  const locked = submitting || readOnly || !!ownedDeletion && deleteOpen
   return <Modal title="編輯課表資訊" subtitle={`目前課表：${timetable.name}・${timetable.teacherName ?? '待補授課教師'}`} onClose={close}>
     <div className="timetable-info-body">
       <form className="form-grid" onSubmit={(event) => { event.preventDefault(); onEdit({ name, teacherName: teacherName.trim() || null }) }}>
@@ -182,10 +189,10 @@ export function TimetableInfoDialog({ timetable, defaultDate, error, submitting,
         </form>}
       </section>
       <section className="timetable-delete-section" aria-label="刪除課表">
-        <h3>刪除課表</h3>
-        <p>{deleteMode === 'guarded' ? `只有沒有科目、課程、異動、事件或進度依賴的教師課表可以刪除。目前有 ${deleteImpact.lessons} 筆固定課程、${deleteImpact.overrides} 筆異動與 ${deleteImpact.oneOffLessons} 筆單日課程；不會級聯刪除依賴資料。` : <>刪除「{timetable.name}」會一併移除這份課表的 {deleteImpact.lessons} 筆固定課程版本、{deleteImpact.overrides} 筆單日異動與 {deleteImpact.oneOffLessons} 筆單日課程。專案及學校、學制、班級和科目不受影響。</>}</p>
-        {!deleteOpen ? <button ref={deleteTriggerRef} type="button" className="danger-outline" disabled={locked} onClick={() => {
-          if (dirty && !window.confirm('尚未儲存的課表資訊會遺失，確定繼續刪除？')) return
+        <div className="timetable-delete-description"><h3>刪除課表</h3>
+        <p>{ownedDeletion ? '刪除此課表及其專屬資料；確認前會列出實際影響，其他教師課表與共用資料保留。' : deleteMode === 'guarded' ? `只有沒有科目、課程、異動、事件或進度依賴的教師課表可以刪除。目前有 ${deleteImpact.lessons} 筆固定課程、${deleteImpact.overrides} 筆異動與 ${deleteImpact.oneOffLessons} 筆單日課程；不會級聯刪除依賴資料。` : <>刪除「{timetable.name}」會一併移除這份課表的 {deleteImpact.lessons} 筆固定課程版本、{deleteImpact.overrides} 筆單日異動與 {deleteImpact.oneOffLessons} 筆單日課程。專案及學校、學制、班級和科目不受影響。</>}</p></div>
+        {(!deleteOpen || ownedDeletion) ? <button ref={deleteTriggerRef} type="button" className="danger-outline" disabled={locked} onClick={() => {
+          if (!ownedDeletion && dirty && !window.confirm('尚未儲存的課表資訊會遺失，確定繼續刪除？')) return
           setDeleteSubmitted(false)
           setDeleteOpen(true)
         }}>刪除課表</button> : <div className="timetable-delete-confirm">
@@ -195,6 +202,33 @@ export function TimetableInfoDialog({ timetable, defaultDate, error, submitting,
         </div>}
       </section>
     </div>
+    {ownedDeletion && deleteOpen && <Modal trapFocus title="刪除課表" className="timetable-delete-modal" onClose={close}>
+      <div className="timetable-delete-body">
+        <p className="timetable-delete-question">確定要永久刪除「<strong>{timetable.name}</strong>」嗎？</p>
+        <section className="timetable-delete-impact" aria-label="刪除影響摘要">
+          <h3>刪除影響摘要</h3>
+          <dl className="timetable-delete-counts">
+            {ownedDeletion.counts.filter((row) => row.count > 0).map((row) => <div key={row.label}><dt>{row.label}：</dt><dd>{row.count} 筆</dd></div>)}
+            <div><dt>班級：</dt><dd>{ownedDeletion.deletedClasses} 筆刪除</dd></div>
+          </dl>
+          {!ownedDeletion.counts.some((row) => row.count > 0) && !ownedDeletion.deletedClasses && <p>此課表沒有專屬依賴資料。</p>}
+        </section>
+        <div className="timetable-delete-retained">
+          <p>本課表引用的 {ownedDeletion.retainedClasses} 個共用班級保留。共用學校、學制與專案保留。</p>
+          {ownedDeletion.retainedUnresolvedEvents > 0 && <p>{ownedDeletion.retainedUnresolvedEvents} 筆未確認歸屬事件保留，只更新已失效的課表候選關聯，不自動指定其他教師。</p>}
+        </div>
+        <div className="timetable-delete-warning">
+          <p>此課表及其專屬資料將一併刪除，其他教師課表及共用資料不受影響。</p>
+          <p>將先建立完整保護備份；此操作無法直接復原。</p>
+          {dirty && <p>尚未儲存的課表資訊也將放棄；取消可繼續編輯。</p>}
+        </div>
+        {ownedDeletion.blockedReason && <p className="form-error" role="alert">{ownedDeletion.blockedReason}</p>}
+        {error && deleteSubmitted && <p className="form-error" role="alert">{error}</p>}
+      </div>
+      <footer className="form-actions timetable-delete-footer"><button ref={cancelDeleteRef} type="button" disabled={submitting} onClick={close}>取消</button>
+        <button type="button" className="danger-primary" disabled={submitting || readOnly || !!ownedDeletion.blockedReason}
+          onClick={() => { setDeleteSubmitted(true); onDelete() }}>{submitting ? '正在刪除…' : '確認刪除課表'}</button></footer>
+    </Modal>}
   </Modal>
 }
 

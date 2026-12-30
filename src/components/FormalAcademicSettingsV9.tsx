@@ -1,3 +1,4 @@
+import { SchoolColorInput } from './TraditionalColorInput'
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import type { FormalTeachingUnitV9Input } from '../formalAcademicSettingsV9'
 import type { useFormalAcademicSettingsV9Adapter } from '../hooks/useFormalAcademicSettingsV9Adapter'
@@ -27,7 +28,7 @@ const blankUnit = (schoolId = ''): UnitDraft => ({
 export function FormalAcademicSettingsV9({ port, page }: { port: Port; page: 'schools' | 'periods' }) {
   const { schools, teachingUnits: units } = port
   const hideUnitNames = Boolean(port.actions.deleteTeachingUnit)
-  const [schoolDraft, setSchoolDraft] = useState({ name: '', color: '#718B6C',
+  const [schoolDraft, setSchoolDraft] = useState({ name: '', color: '#005CAF',
     schoolLevel: 'senior-high' as SchoolLevel, unitName: '', startDate: '', endDate: '' })
   const [unitDraft, setUnitDraft] = useState<UnitDraft>(() => blankUnit(schools[0]?.id))
   const [showSchoolForm, setShowSchoolForm] = useState(true)
@@ -94,7 +95,7 @@ export function FormalAcademicSettingsV9({ port, page }: { port: Port; page: 'sc
           { name: schoolDraft.name, color: schoolDraft.color },
           { schoolLevel: schoolDraft.schoolLevel, name: schoolDraft.unitName,
             startDate: schoolDraft.startDate, endDate: schoolDraft.endDate })
-        setSchoolDraft({ name: '', color: '#718B6C', schoolLevel: 'senior-high',
+        setSchoolDraft({ name: '', color: '#005CAF', schoolLevel: 'senior-high',
           unitName: '', startDate: '', endDate: '' })
         setShowSchoolForm(false)
         setLocalSuccess('已建立學校與學制，可在上方卡片查看並編輯。')
@@ -183,7 +184,7 @@ export function FormalAcademicSettingsV9({ port, page }: { port: Port; page: 'sc
         <label className="full">學校名稱<input aria-label="新學校名稱" value={schoolDraft.name}
           onChange={(event) => setSchoolDraft({ ...schoolDraft, name: event.target.value })}
           disabled={readOnly} required /></label>
-        <label>學校識別色<input aria-label="新學校識別色" type="color" value={schoolDraft.color}
+        <label>學校識別色<SchoolColorInput aria-label="新學校識別色" value={schoolDraft.color}
           onChange={(event) => setSchoolDraft({ ...schoolDraft, color: event.target.value })}
           disabled={readOnly} /></label>
         <label>第一個學制<select aria-label="新學校第一個學制" value={schoolDraft.schoolLevel}

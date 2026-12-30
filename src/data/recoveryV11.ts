@@ -1,14 +1,15 @@
+import { assertNoV12Writer } from './v12Keys'
 import { fingerprintV7Raw } from './activationV8'
 import { APP_DATA_V10_KEY, V10_ACTIVATION_KEY } from './v10Keys'
 import { checkV10Evidence } from './storageV10'
-import { withV8StorageLock } from './v8Coordination'
+import { withV11StorageLock, v11StorageScope } from './v11StorageScope'
 import { APP_DATA_V11_KEY, V11_ACTIVATION_KEY, V11_BACKUP_PREFIX, V11_RESOLUTION_PREFIX } from './v11Keys'
-import { checkV11Evidence, loadAppDataV11, parseAppDataV11Raw, parseV11ActivationRaw,
+import { checkV11Evidence, loadAppDataV11, parseScopedTeachingDataRaw, parseV11ActivationRaw,
   parseV11EvidenceRaw, V11PersistenceError } from './storageV11'
 
 type Store = Pick<Storage, 'getItem' | 'setItem' | 'key' | 'length'>
 export type V11RecoveryKind = 'absent' | 'backup-only' | 'preparing-old-document'
-  | 'preparing-new-document' | 'committed' | 'aborted' | 'source-changed'
+  | 'preparing-new-document' | 'backup-only-fresh' | 'committed' | 'aborted' | 'source-changed'
   | 'main-corrupt' | 'conflict' | 'read-error'
 export interface V11RecoveryInspection {
   kind: V11RecoveryKind
@@ -22,10 +23,31 @@ export interface V11RecoveryInspection {
 const result = (kind: V11RecoveryKind, identity: `sha256:${string}` | null = null,
   revision: number | null = null, evidenceKey: string | null = null): V11RecoveryInspection => ({
   kind, identity, revision, evidenceKey,
-  canComplete: kind === 'preparing-old-document' || kind === 'preparing-new-document',
+  canComplete: kind === 'backup-only-fresh' || kind === 'preparing-old-document' || kind === 'preparing-new-document',
   canAbort: kind === 'backup-only' || kind === 'preparing-old-document' && revision === 0,
   canRestore: kind === 'preparing-old-document' && revision !== null && revision > 0,
 })
+
+/** V12/V13 can resume the exact verified empty fresh backup when metadata has not yet been written.
+ * Legacy V11 classification is unchanged; unknown/multiple artifacts stay blocked. */
+async function freshBackupV12(storage: Store) {
+  if (![12, 13].includes(v11StorageScope(storage)?.documentVersion ?? 11) || storage.length !== 1
+    || storage.getItem(APP_DATA_V11_KEY) !== null || storage.getItem(V11_ACTIVATION_KEY) !== null) return null
+  const key = storage.key(0)
+  if (!key?.startsWith(V11_BACKUP_PREFIX)) return null
+  const raw = storage.getItem(key)
+  if (!raw) return null
+  const value = JSON.parse(raw)
+  const meta = parseV11ActivationRaw(JSON.stringify({ kind: 'formal-v11-activation', status: 'preparing',
+    attemptId: value.attemptId, evidenceKey: key, sourceV10Digest: null, sourceV10MetadataDigest: null,
+    documentDigest: value.nextDigest, revision: 0, updatedAt: value.createdAt }))
+  const evidence = parseV11EvidenceRaw(raw, meta), data = parseScopedTeachingDataRaw(storage, evidence.nextRaw)
+  if (evidence.operation !== 'fresh' || evidence.previousRaw !== null || evidence.previousMetadataRaw !== null
+    || evidence.sourceV10Raw !== null || evidence.sourceV10MetadataRaw !== null
+    || data.activeProjectId !== null || Object.values(data).some((entry) => Array.isArray(entry) && entry.length)
+    || evidence.nextDigest !== await fingerprintV7Raw(evidence.nextRaw)) return null
+  return { meta, raw, identity: await fingerprintV7Raw(JSON.stringify([null, null, raw])) }
+}
 
 /** Read-only classification. No older document is ever selected as an automatic fallback. */
 export async function inspectV11Recovery(storage: Store): Promise<V11RecoveryInspection> {
@@ -33,6 +55,8 @@ export async function inspectV11Recovery(storage: Store): Promise<V11RecoveryIns
     const loaded = loadAppDataV11(storage)
     if (loaded.status === 'read-error') return result('read-error')
     if (loaded.status === 'absent') {
+      const fresh = await freshBackupV12(storage)
+      if (fresh) return result('backup-only-fresh', fresh.identity, 0, fresh.meta.evidenceKey)
       for (let i = 0; i < storage.length; i++) {
         if (storage.key(i)?.startsWith(V11_BACKUP_PREFIX)) return result('backup-only')
       }
@@ -55,7 +79,7 @@ export async function inspectV11Recovery(storage: Store): Promise<V11RecoveryIns
             if (extra.previousRaw !== loaded.raw || extra.previousMetadataRaw !== loaded.metadataRaw
               || storage.getItem(`${V11_RESOLUTION_PREFIX}${extra.attemptId}`) !== null
               || await fingerprintV7Raw(extra.nextRaw) !== extra.nextDigest) continue
-            parseAppDataV11Raw(extra.nextRaw)
+            parseScopedTeachingDataRaw(storage, extra.nextRaw)
             const identity = await fingerprintV7Raw(JSON.stringify([loaded.raw, loaded.metadataRaw, extraRaw]))
             return result('backup-only', identity, loaded.metadata.revision, key)
           } catch { return result('conflict') }
@@ -77,7 +101,7 @@ export async function inspectV11Recovery(storage: Store): Promise<V11RecoveryIns
       || evidence.sourceV10Raw !== null && await fingerprintV7Raw(evidence.sourceV10Raw) !== meta.sourceV10Digest
       || evidence.sourceV10MetadataRaw !== null
         && await fingerprintV7Raw(evidence.sourceV10MetadataRaw) !== meta.sourceV10MetadataDigest) return result('conflict')
-    parseAppDataV11Raw(evidence.nextRaw)
+    parseScopedTeachingDataRaw(storage, evidence.nextRaw)
     if (evidence.sourceV10Raw !== null) {
       const source = await checkV10Evidence(storage)
       if (source.status !== 'active' || source.raw !== evidence.sourceV10Raw
@@ -92,7 +116,7 @@ export async function inspectV11Recovery(storage: Store): Promise<V11RecoveryIns
         || previous.sourceV10Digest !== meta.sourceV10Digest
         || previous.sourceV10MetadataDigest !== meta.sourceV10MetadataDigest
         || await fingerprintV7Raw(evidence.previousRaw) !== previous.documentDigest) return result('conflict')
-      parseAppDataV11Raw(evidence.previousRaw)
+      parseScopedTeachingDataRaw(storage, evidence.previousRaw)
     }
     const identity = await fingerprintV7Raw(JSON.stringify([loaded.raw, loaded.metadataRaw, evidenceRaw]))
     if (loaded.raw === evidence.nextRaw) return result('preparing-new-document', identity, meta.revision, meta.evidenceKey)
@@ -105,13 +129,21 @@ export async function resolveV11Transaction(storage: Store, input: {
   identity: `sha256:${string}`; action: 'complete' | 'abort' | 'restore'; acknowledged: true
 }): Promise<V11RecoveryInspection> {
   if (!input.acknowledged || !input.identity) throw new V11PersistenceError('confirmation-required')
-  return withV8StorageLock(async () => {
+  return withV11StorageLock(storage, async () => {
+    if ((v11StorageScope(storage)?.documentVersion ?? 11) === 11) assertNoV12Writer(storage)
     const inspection = await inspectV11Recovery(storage)
     if (inspection.identity !== input.identity || !inspection.evidenceKey
       || input.action === 'complete' && !inspection.canComplete
       || input.action === 'abort' && !inspection.canAbort
       || input.action === 'restore' && !inspection.canRestore) {
       throw new V11PersistenceError('stale-or-unsafe-recovery')
+    }
+    if (inspection.kind === 'backup-only-fresh' && input.action === 'complete') {
+      const fresh = await freshBackupV12(storage)
+      if (!fresh || fresh.identity !== input.identity) throw new V11PersistenceError('stale-or-unsafe-recovery')
+      const preparing = JSON.stringify(fresh.meta)
+      storage.setItem(V11_ACTIVATION_KEY, preparing)
+      if (storage.getItem(V11_ACTIVATION_KEY) !== preparing) throw new V11PersistenceError('recovery-readback-failure')
     }
     if (inspection.kind === 'backup-only' && input.action === 'abort') {
       const loaded = loadAppDataV11(storage)
@@ -166,7 +198,7 @@ export async function resolveV11Transaction(storage: Store, input: {
       storage.setItem(V11_ACTIVATION_KEY, aborted)
       if (storage.getItem(V11_ACTIVATION_KEY) !== aborted) throw new V11PersistenceError('recovery-readback-failure')
     } else {
-      if (inspection.kind === 'preparing-old-document') {
+      if (inspection.kind === 'preparing-old-document' || inspection.kind === 'backup-only-fresh') {
         storage.setItem(APP_DATA_V11_KEY, evidence.nextRaw)
         if (storage.getItem(APP_DATA_V11_KEY) !== evidence.nextRaw) {
           throw new V11PersistenceError('recovery-readback-failure')

@@ -1,8 +1,9 @@
+import { classOwnerFields, classInTimetable } from './classScopeV12'
 import type { AppDataV8, ProjectClass } from '../types'
 import { formatClassCode, isGradeValidForLevel } from '../lib/classes'
 import { isCompatibleAppDataV8, isSafeAppDataV8Update } from './validators/v8'
 
-export interface ClassV8Draft { teachingUnitId: string; name?: string; grade?: number; classNumber?: number; room?: string }
+export interface ClassV8Draft { timetableId?: string; teachingUnitId: string; name?: string; grade?: number; classNumber?: number; room?: string }
 export class ClassV8Error extends Error {
   constructor(public readonly code: 'invalid-data' | 'invalid-project' | 'invalid-unit' | 'invalid-class'
     | 'invalid-draft' | 'invalid-id' | 'id-collision' | 'duplicate' | 'referenced'
@@ -23,15 +24,16 @@ function unitFor(data: AppDataV8, projectId: string, unitId: string) {
 }
 function normalized(data: AppDataV8, projectId: string, draft: ClassV8Draft, exceptId?: string) {
   const unit = unitFor(data, projectId, draft.teachingUnitId)
+  const owner = classOwnerFields(data, projectId, draft, data.classes.find((c) => c.id === exceptId))
   const structured = draft.grade !== undefined || draft.classNumber !== undefined
   if (structured && (draft.grade === undefined || draft.classNumber === undefined
     || !isGradeValidForLevel(unit.schoolLevel, draft.grade) || !Number.isInteger(draft.classNumber)
     || draft.classNumber <= 0)) fail('invalid-draft', 'Grade and class number are invalid.')
   if (!structured && !draft.name?.trim()) fail('invalid-draft', 'Class name is required.')
   if (structured && data.classes.some((item) => item.id !== exceptId && item.teachingUnitId === unit.id
-    && item.grade === draft.grade && item.classNumber === draft.classNumber)) fail('duplicate', 'Grade and class number already exist.')
+    && classInTimetable(data, item, owner.timetableId) && item.grade === draft.grade && item.classNumber === draft.classNumber)) fail('duplicate', 'Grade and class number already exist.')
   if (draft.room && draft.room.length > 15) fail('invalid-draft', 'Room must be at most 15 characters.')
-  return { teachingUnitId: unit.id, name: structured ? formatClassCode(draft.grade!, draft.classNumber!) : draft.name!.trim(),
+  return { ...owner, teachingUnitId: unit.id, name: structured ? formatClassCode(draft.grade!, draft.classNumber!) : draft.name!.trim(),
     grade: draft.grade, classNumber: draft.classNumber, room: draft.room?.trim() || undefined }
 }
 export function getClassV8Impact(data: AppDataV8, projectId: string, classId: string) {

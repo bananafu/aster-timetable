@@ -1,3 +1,4 @@
+import { isTeacherClassView } from './classScopeV12'
 import type { AppDataV8 } from '../types'
 import {
   BLANK_PROJECT_PERIODS,
@@ -249,6 +250,7 @@ export function copyProject(
       id: classIds.get(schoolClass.id)!,
       projectId,
       teachingUnitId: unitIds.get(schoolClass.teachingUnitId)!,
+      ...(isTeacherClassView(data) ? { timetableId: timetableIds.get(schoolClass.timetableId!)! } : {}),
     }))],
     recurringLessons: [...data.recurringLessons, ...selectedLessons.map((lesson) => {
       const config = configs.get(lesson.teachingUnitId)!

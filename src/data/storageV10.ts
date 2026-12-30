@@ -1,3 +1,4 @@
+import { assertNoV12Writer } from './v12Keys'
 import { fingerprintV7Raw } from './activationV8'
 import { migrateV9ToV10Candidate } from './migrateV9ToV10'
 import { APP_DATA_V9_KEY, V9_ACTIVATION_KEY, checkV9WriteEvidence, loadAppDataV9 } from './storageV9'
@@ -156,6 +157,7 @@ async function verifiedWrite(storage: Store, key: string, raw: string, code: str
 /** Explicit opt-in. Never mutates V9, including its activation and backups. */
 export async function activateV10FromV9(storage: EnumerableStore): Promise<V10Receipt> {
   return withV8StorageLock(async () => {
+    assertNoV12Writer(storage)
     const existing = loadAppDataV10(storage)
     if (existing.status === 'active') {
       const checked = await checkV10Evidence(storage)
@@ -273,6 +275,7 @@ async function persistV10Raw(storage: EnumerableStore, current: AppDataV10,
   candidate: string | ((current: AppDataV10) => AppDataV10),
   expected: V10Expected, operation: V10Operation): Promise<V10Receipt> {
   return withV8StorageLock(async () => {
+    assertNoV12Writer(storage)
     const loaded = await checkV10Evidence(storage)
     if (loaded.status !== 'active' || !loaded.raw || !loaded.metadataRaw || !loaded.metadata
       || loaded.raw !== expected.raw || loaded.metadataRaw !== expected.metadataRaw

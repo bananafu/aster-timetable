@@ -1,3 +1,4 @@
+import { classInTimetable } from '../data/classScopeV12'
 import { useMemo, useState, type Dispatch, type FormEvent, type SetStateAction, type ReactNode } from 'react'
 import { cancelLessonOnDate, endLessonFromDate, moveLessonOnDate, permanentlySwapLessons, permanentlyUpdateLesson, replaceLessonOnDate, revokeLessonOverride, swapLessonOccurrences } from '../data/lessonChangesV4'
 import { addLessonV4, deleteLessonV4, updateLessonV4, type LessonDraftV4 } from '../data/lessonsV4'
@@ -220,7 +221,7 @@ export function LessonEditor({ data, setData, fixedLessonPort, timetableId: sele
   const previousReplacement = editingOverrideId ? data.overrides.find((item) => item.id === editingOverrideId)?.replacement : undefined
   const preservedLegacySubject = Boolean(lesson && unit?.id === lesson.teachingUnitId &&
     (subjectId === lesson.subjectId || (mode === 'replace' && subjectId === previousReplacement?.subjectId)))
-  const classes = data.classes.filter((item) => item.projectId === projectId && item.teachingUnitId === teachingUnitId)
+  const classes = data.classes.filter((item) => item.projectId === projectId && item.teachingUnitId === teachingUnitId && classInTimetable(data, item, timetableId))
   const periods = [...(unit?.periods ?? [])].sort((left, right) => left.order - right.order)
   const safeLesson = lesson && (data.schemaVersion < 6 || lesson.timetableId === timetableId)
   const occurrence = safeLesson && occurrenceDate ? resolveProjectDay(data, lesson.projectId, fromDateKey(occurrenceDate), { timetableId })

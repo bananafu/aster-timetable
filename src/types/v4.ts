@@ -53,6 +53,8 @@ export interface TeachingUnit {
 }
 
 export interface ProjectClass {
+  /** Required by V12 only; legacy versions retain Project/TeachingUnit ownership. */
+  timetableId?: string
   id: string
   projectId: string
   teachingUnitId: string

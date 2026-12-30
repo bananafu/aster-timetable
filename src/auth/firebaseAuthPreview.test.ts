@@ -2,7 +2,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createFirebaseAuthPreviewAdapter, validFirebasePreviewConfig } from './firebaseAuthPreview'
 
 const mocks = vi.hoisted(() => ({
-  initializeApp: vi.fn(() => ({})), getAuth: vi.fn(() => ({})),
+  initializeApp: vi.fn(() => ({})), getAuth: vi.fn(() => ({ currentUser: { uid: 'uid-1' } })),
+  getIdTokenResult: vi.fn(async () => ({ claims: { aud: 'test-project' } })),
   onAuthStateChanged: vi.fn((_auth: unknown, _onUser: (user: unknown) => void, _onError: () => void) => {
     void _auth; void _onUser; void _onError
     return vi.fn()
@@ -14,6 +15,7 @@ const mocks = vi.hoisted(() => ({
 }))
 vi.mock('firebase/app', () => ({ initializeApp: mocks.initializeApp }))
 vi.mock('firebase/auth', () => ({
+  getIdTokenResult: mocks.getIdTokenResult,
   getAuth: mocks.getAuth, onAuthStateChanged: mocks.onAuthStateChanged,
   setPersistence: mocks.setPersistence, signInWithPopup: mocks.signInWithPopup,
   signOut: mocks.signOut, GoogleAuthProvider: mocks.GoogleAuthProvider,
@@ -34,6 +36,16 @@ describe('Firebase Auth Preview adapter', () => {
     expect(onUser).toHaveBeenCalledWith(null)
     await expect(adapter.signIn()).rejects.toThrow('auth-unconfigured')
     expect(mocks.initializeApp).not.toHaveBeenCalled()
+  })
+
+  it('requires a fresh token for the same UID and Firebase project before switching data spaces', async () => {
+    const adapter = createFirebaseAuthPreviewAdapter(config)
+    expect(adapter.projectId).toBe('test-project')
+    await adapter.verifyIdentity!('uid-1')
+    expect(mocks.getIdTokenResult).toHaveBeenCalledWith({ uid: 'uid-1' }, true)
+    await expect(adapter.verifyIdentity!('different-uid')).rejects.toThrow('auth/identity-changed')
+    mocks.getIdTokenResult.mockResolvedValueOnce({ claims: { aud: 'other-project' } })
+    await expect(adapter.verifyIdentity!('uid-1')).rejects.toThrow('auth/identity-changed')
   })
 
   it('uses local persistence, a Google popup, and Firebase sign-out without asking for extra scopes', async () => {

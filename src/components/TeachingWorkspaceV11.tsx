@@ -1,8 +1,12 @@
+import { ComparisonNodePickerV11 } from './ComparisonNodePickerV11'
+import { SubjectColorBadge } from './SubjectColorBadge'
+import { TeachingUnitAccordionV11 } from './TeachingUnitAccordionV11'
+import { outlineUnitStateV11 } from '../data/outlineAssignmentsV11'
 import { teachingOutlineNameV11 } from '../teachingUIV11'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { TimetableSwitcher } from './TimetableControls'
 import { PreviewProjectSwitcher } from './PreviewProjectSwitcher'
-import { BookOpen, CheckCircle2, ChevronDown, Circle, Clock } from 'lucide-react'
+import { BookOpen, CheckCircle2, ChevronDown, Circle, Clock, ListChecks } from 'lucide-react'
 import { Modal } from './Modal'
 import { TeachingOutlineModalV11 } from './TeachingOutlineModalV11'
 import { TeachingAllocationPreviewV11, TeachingRecordModalV11, type RecordContextV11 } from './TeachingRecordModalV11'
@@ -11,7 +15,7 @@ import { V11_ACTIVATION_KEY, type V11Receipt } from '../data/storageV11'
 import type { TeachingStoreV11 } from '../data/v11PreviewFixture'
 import type { AppDataV11, SessionUnitRefV11, TeachingSessionV11, TeachingScopeV11, UnitStatusV11 } from '../types/v11'
 import { compareClassesV11, projectClassWorkspaceV11, projectLessonTeachingV11,
-  projectTeachingTimelineV11 } from '../data/teachingPresentationV11'
+  projectTeachingTimelineV11, selectTeachingClassPairsV11, comparisonOutlinesV11, comparisonChaptersV11, comparisonNodeValueV11 } from '../data/teachingPresentationV11'
 import { correctTeachingTimeV11, permanentlyDeleteTeachingSessionV11, previewGroupImpactV11,
   relinkTeachingSessionV11, relinkTeachingGroupV11, setManualAllocationV11, setTeachingSessionStatusV11 } from '../data/teachingDomainV11'
 import { readTeachingPreferencesV11, saveTeachingPreferencesV11,
@@ -79,23 +83,30 @@ export function TeachingWorkspaceV11({ snapshot, store, projectId, timetableId, 
     setPrefs(next.preferences ?? { version: 1, projectId, timetableId, view: 'class', classId: null, subjectId: null,
       sort: 'newest', includeCancelled: false, updatedAt: new Date().toISOString() })
     setRecordContext(null); setOutlineScope(null); setLessonList(null); setConfirm(null); setPostSave(null); setRecordTools(null)
-    setCompared(null); setClassPicker(false); setError(''); setNotice(next.staleFields.includes('read-error') ? '無法讀取本機篩選偏好，原資料已保留。' : '')
+    setCompared(null); setLookupOutline(''); setLookupNode(''); setClassPicker(false); setError(''); setNotice(next.staleFields.includes('read-error') ? '無法讀取本機篩選偏好，原資料已保留。' : '')
   }, [scopeKey, store, data, projectId, timetableId])
   const lookupDirection = prefs.lookupDirection ?? 'class'
   const setLookupDirection = (lookupDirection: 'class' | 'unit') => changePrefs({ lookupDirection })
   const [lookupOutline, setLookupOutline] = useState('')
   const [lookupNode, setLookupNode] = useState('')
-  const subjects = data.subjects.filter((s) => s.projectId === projectId && s.timetableId === timetableId)
-  const pairs = subjects.flatMap((subject) => data.classes.flatMap((c) => {
-    const scope = teachingScopeV11(data, projectId, timetableId, c.id, subject.id)
-    if (!scope) return []
-    const view = projectClassWorkspaceV11(data, { projectId, timetableId, classId: c.id, date: teachingTodayV11() })!
-      .subjects.find((s) => s.subjectId === subject.id)!
-    return [{ scope, schoolClass: c, subject, view }]
+  const progressDate = (scope: TeachingScopeV11) => {
+    const unit = data.teachingUnits.find((u) => u.id === scope.teachingUnitId)!, today = teachingTodayV11()
+    return today < unit.startDate ? unit.startDate : today > unit.endDate ? unit.endDate : today
+  }
+  const pairs = selectTeachingClassPairsV11(data, { projectId, timetableId }).map((pair) => ({ ...pair,
+    view: projectClassWorkspaceV11(data, { projectId, timetableId, classId: pair.scope.classId, date: progressDate(pair.scope) })!
+      .subjects.find((s) => s.subjectId === pair.scope.subjectId)!,
   }))
+  const subjects = data.subjects.filter((s) => pairs.some((p) => p.subject.id === s.id))
   const selected = pairs.find((p) => p.scope.classId === prefs.classId && p.scope.subjectId === prefs.subjectId)
     ?? (prefs.classId || prefs.subjectId ? undefined : pairs[0])
   const readonly = !!data.projects.find((p) => p.id === projectId)?.archivedAt
+  const currentSelectionValid = pairs.some((p) => p.scope.classId === prefs.classId && p.scope.subjectId === prefs.subjectId)
+  useEffect(() => {
+    if (prefs.view !== 'timeline' && (prefs.classId || prefs.subjectId) && !currentSelectionValid) {
+      setPrefs((p) => ({ ...p, classId: null, subjectId: null })); setCompared(null); setLookupOutline(''); setLookupNode('')
+    }
+  }, [prefs.view, prefs.classId, prefs.subjectId, currentSelectionValid])
   const scopeCurrent = prefs.projectId === projectId && prefs.timetableId === timetableId
   const writable = scopeCurrent && !readonly && !busy && !ambiguous && !blockedReason
   const filters = prefs.filters ?? defaults
@@ -120,7 +131,7 @@ export function TeachingWorkspaceV11({ snapshot, store, projectId, timetableId, 
     if (recordContext) { leaveGuard.current?.(intent); return }
     intent()
   }
-  const select = (classId: string, subjectId: string) => requestNavigation(() => { changePrefs({ classId, subjectId }); setClassPicker(false); if (subjectId !== prefs.subjectId) setCompared(null) })
+  const select = (classId: string, subjectId: string) => requestNavigation(() => { changePrefs({ classId, subjectId }); setClassPicker(false); if (subjectId !== prefs.subjectId) { setCompared(null); setLookupOutline(''); setLookupNode('') } })
   const write = async (base: V11HostSnapshot, operation: TeachingOperationV11) => {
     if (busyRef.current || readonly || ambiguous || blockedReason) throw new Error('v11-host-blocked')
     busyRef.current = true; setBusy(true)
@@ -151,7 +162,9 @@ export function TeachingWorkspaceV11({ snapshot, store, projectId, timetableId, 
   }
   const statusChange = (scope: TeachingScopeV11, ref: SessionUnitRefV11, status: UnitStatusV11) => {
     const old = data.unitProgressStates.find((s) => s.kind === 'outline-unit' && s.assignmentId === ref.assignmentId && s.unitId === ref.unitId)
-    setConfirm({ title: '確認章節狀態', snapshot, text: `將章節狀態由「${teachingStatusLabel[old?.status ?? 'unknown']}」改為「${teachingStatusLabel[status]}」。此操作獨立於教學紀錄。`,
+    const assignment = data.classOutlineAssignments.find((a) => a.id === ref.assignmentId)
+    const visible = assignment ? outlineUnitStateV11(data, assignment, ref.unitId) : old
+    setConfirm({ title: '確認章節狀態', snapshot, text: `將章節狀態由「${teachingStatusLabel[visible?.status ?? 'unknown']}」改為「${teachingStatusLabel[status]}」。此操作獨立於教學紀錄。`,
       operation: (host, base) => host.setUnitProgress(base, { id: old?.id ?? crypto.randomUUID(), scope, ...ref,
         status, at: new Date().toISOString(), expectedStatus: old?.status ?? null, confirmed: true }),
       after: () => setPostSave(null) })
@@ -273,20 +286,25 @@ export function TeachingWorkspaceV11({ snapshot, store, projectId, timetableId, 
       </button>)}</section>)}
   </div>
   const classView = selected?.view
-  const outlineOptions = data.courseOutlines.filter((o) => o.projectId === projectId && o.timetableId === timetableId && o.subjectId === selected?.scope.subjectId)
-  const chosenOutline = outlineOptions.find((o) => o.id === lookupOutline) ?? outlineOptions.find((o) => o.id === classView?.outlineId) ?? outlineOptions[0]
+  const comparisonScope = { projectId, timetableId, subjectId: selected?.scope.subjectId ?? '',
+    classIds: pairs.filter((p) => p.scope.subjectId === selected?.scope.subjectId).map((p) => p.scope.classId), date: teachingTodayV11() }
+  const outlineOptions = comparisonOutlinesV11(data, comparisonScope)
+  const chosenOutline = outlineOptions.find((o) => o.id === (lookupDirection === 'unit' ? lookupOutline : classView?.outlineId)) ?? outlineOptions.find((o) => o.id === classView?.outlineId) ?? outlineOptions[0]
   const comparisonIds = lookupDirection === 'unit' ? pairs.filter((p) => p.scope.subjectId === selected?.scope.subjectId && p.view.outlineId === chosenOutline?.id).map((p) => p.scope.classId)
     : compared !== null ? compared.filter((id) => pairs.some((p) => p.scope.classId === id && p.scope.subjectId === selected?.scope.subjectId))
     : pairs.filter((p) => p.scope.subjectId === selected?.scope.subjectId && p.view.outlineId === classView?.outlineId).map((p) => p.scope.classId)
-  const comparison = selected ? compareClassesV11(data, { projectId, timetableId, subjectId: selected.scope.subjectId, classIds: comparisonIds, date: teachingTodayV11() }) : null
-  const chapterChoices = new Map<string, AppDataV11['outlineRevisions'][number]['chapters'][number]>()
-  for (const chapter of data.outlineRevisions.filter((r) => r.outlineId === chosenOutline?.id).flatMap((r) => r.chapters)) {
-    const previous = chapterChoices.get(chapter.id)
-    chapterChoices.set(chapter.id, { ...chapter, units: [...new Map([...(previous?.units ?? []), ...chapter.units].map((u) => [u.id, u])).values()] })
-  }
-  const lookupChapters = [...chapterChoices.values()]
-  const lookupRows = comparison?.rows.filter((row) => lookupDirection === 'class' || !lookupNode || row.unitId === lookupNode
-    || lookupChapters.some((c) => `chapter:${c.id}` === lookupNode && c.units.some((u) => u.id === row.unitId))) ?? []
+  const comparison = selected ? compareClassesV11(data, { ...comparisonScope, classIds: comparisonIds }) : null
+  const lookupChapters = chosenOutline ? comparisonChaptersV11(data, { ...comparisonScope, classIds: comparisonIds, outlineId: chosenOutline.id }) : []
+  const nodeValue = (kind: 'chapter' | 'unit', id: string) => comparisonNodeValueV11(chosenOutline?.id ?? '', kind, id)
+  const validNode = lookupChapters.some((c) => nodeValue('chapter', c.id) === lookupNode || c.units.some((u) => nodeValue('unit', u.id) === lookupNode))
+  const currentLookupNode = validNode ? lookupNode : ''
+  useEffect(() => { if (lookupNode && !validNode) setLookupNode('') }, [lookupNode, validNode])
+  const outlineValid = outlineOptions.some((o) => o.id === lookupOutline)
+  useEffect(() => { if (lookupOutline && !outlineValid) setLookupOutline('') }, [lookupOutline, outlineValid])
+  const lookupRows = comparison?.rows.filter((row) => lookupDirection === 'class' || !currentLookupNode || nodeValue('unit', row.unitId) === currentLookupNode
+    || lookupChapters.some((c) => nodeValue('chapter', c.id) === currentLookupNode && c.units.some((u) => u.id === row.unitId))) ?? []
+  const historyScopes = [...pairs.map((p) => p.scope), ...data.teachingSessions.filter((s) => s.projectId === projectId && s.timetableId === timetableId)]
+  const historySubjects = data.subjects.filter((s) => historyScopes.some((p) => p.subjectId === s.id))
   const timeline = projectTeachingTimelineV11(data, { projectId, timetableId,
     classId: prefs.classId ?? undefined, subjectId: prefs.subjectId ?? undefined,
     from: filters.from || undefined, through: filters.through || undefined, search: filters.search,
@@ -296,8 +314,13 @@ export function TeachingWorkspaceV11({ snapshot, store, projectId, timetableId, 
       && (filters.association === 'all' || (filters.association === 'linked') === !!s.lesson))
   const timelineDates = [...new Set(timeline.map((s) => s.date))]
   const filterChapters = [...new Map(data.outlineRevisions.filter((r) => data.courseOutlines.some((o) => o.id === r.outlineId
-    && o.projectId === projectId && o.timetableId === timetableId && (!prefs.subjectId || o.subjectId === prefs.subjectId)))
+    && o.projectId === projectId && o.timetableId === timetableId && (!prefs.subjectId || data.classOutlineAssignments.some((a) => a.outlineId === o.id && a.revisionId === r.id && a.subjectId === prefs.subjectId))))
     .flatMap((r) => r.chapters).map((c) => [c.id, c])).values()]
+  const retainedOutline = data.courseOutlines.find((o) => o.projectId === projectId && o.timetableId === timetableId)
+  const retainedClass = data.classes.find((c) => c.projectId === projectId && c.timetableId === timetableId)
+  const retainedUnit = data.teachingUnits.find((u) => u.id === retainedClass?.teachingUnitId) ?? data.teachingUnits.find((u) => u.projectId === projectId)
+  const retainedScope = retainedOutline && retainedUnit ? { projectId, timetableId, classId: retainedClass?.id ?? '',
+    teachingUnitId: retainedUnit.id, subjectId: retainedOutline.subjectId } : null
   const workspace = <section className="panel teaching-workspace" aria-label="教學進度工作區">
     {readonly && <p role="status">此學期已封存，所有教學內容僅供查閱。</p>}
     {blockedReason && <p role="alert">資料安全驗證已停止寫入，原始資料、證據與草稿保留。{blockedReason}</p>}
@@ -315,44 +338,57 @@ export function TeachingWorkspaceV11({ snapshot, store, projectId, timetableId, 
         <div className="panel-heading"><h2>{selected.schoolClass.name}・{selected.subject.name}</h2><div className="teaching-actions">
           <button disabled={!writable} onClick={() => setOutlineScope({ base: snapshot, scope: selected.scope })}>學期課程計畫</button>
           <button disabled={!writable} className="primary-button" onClick={() => openRecord({ scope: selected.scope, date: teachingTodayV11(), lesson: null })}>新增教學紀錄</button></div></div>
-        <p>進行中章節：{classView.chapters.flatMap((c) => c.units).filter((u) => u.status === 'in-progress').map((u) => u.name).join('、') || '尚無'}</p>
-        {!classView.assignmentId && <div className="teaching-empty"><p>尚未建立課程大綱，仍可新增自由文字教學紀錄。</p><button disabled={!writable} onClick={() => setOutlineScope({ base: snapshot, scope: selected.scope })}>選擇既有大綱或建立新大綱</button></div>}
-        {classView.chapters.map((chapter) => <details open className="teaching-chapter" key={chapter.id}><summary>{chapter.name}</summary>
-          <p>單元預計：{chapter.plannedLessons ?? '未設定'} 節 · 章節預計加總：{chapter.unitPlannedSum} 節 · 實際：{chapter.actual?.lessons.display ?? '0.00'} 節</p>
+        <dl className="teaching-class-summary" aria-label="教學摘要">
+          <div><dt>進行中章節</dt><dd>{classView.chapters.flatMap((c) => c.units).filter((u) => u.status === 'in-progress').map((u) => u.name).join('、') || '尚無'}</dd></div>
+          <div><dt>實際授課</dt><dd className="teaching-summary-number">{classView.statistics.lessons.display}<span> 節</span></dd></div>
+          <div><dt>未分配時間</dt><dd className="teaching-summary-number">{classView.statistics.unallocatedMinutes}<span> 分鐘</span></dd></div>
+        </dl>
+        {!classView.assignmentId && <section className="teaching-outline-empty" aria-label="課程大綱空狀態"><h3>尚未建立課程大綱</h3><p>仍可新增自由文字教學紀錄。</p><button className="secondary-button" disabled={!writable} onClick={() => setOutlineScope({ base: snapshot, scope: selected.scope })}>選擇既有大綱或建立新大綱</button></section>}
+        {classView.chapters.map((chapter, index) => <TeachingUnitAccordionV11
+          key={JSON.stringify([projectId, timetableId, selected.scope.classId, selected.scope.subjectId, chapter.id])}
+          name={chapter.name} plannedLessons={chapter.plannedLessons} actualLessons={chapter.actual?.lessons.display ?? '0.00'}
+          initiallyOpen={chapter.units.some((u) => u.status === 'in-progress')
+            || index === 0 && !classView.chapters.some((c) => c.units.some((u) => u.status === 'in-progress'))}>
           {chapter.note && <p>{chapter.note}</p>}{chapter.units.map((u) => <div className="teaching-unit-row" key={u.id}>
             <div><strong>{u.name}</strong><p>預計 {u.plannedLessons ?? '未設定'} 節 · 實際 {u.actual?.lessons.display ?? '0.00'} 節</p>{u.note && <p>{u.note}</p>}</div>
             <label>章節狀態<select disabled={!writable} value={u.status} onChange={(e) => statusChange(selected.scope, { assignmentId: classView.assignmentId!, unitId: u.id }, e.target.value as UnitStatusV11)}>
               <option value="unknown" disabled>尚未設定</option>{(['not-started', 'in-progress', 'completed'] as const).map((v) => <option key={v} value={v}>{teachingStatusLabel[v]}</option>)}</select></label>
           </div>)}
-        </details>)}
-        <p>班級／科目實際授課：{classView.statistics.lessons.display} 節 · 未分配 {classView.statistics.unallocatedMinutes} 分鐘</p>
+        </TeachingUnitAccordionV11>)}
         {!!classView.statistics.unknownTimeGroups.length && <p>部分歷史紀錄時間未知，未納入已確認授課節數。</p>}
-        <h3>最近教學紀錄</h3>{classView.recentSessions.length ? classView.recentSessions.map(sessionCard) : <p>尚無教學紀錄。</p>}
-        <p>下次預計進度：{classView.recentSessions.find((s) => s.nextPlan)?.nextPlan || '尚未填寫'}</p>
-      </> : <p>請選擇班級與科目。</p>)}
-      {prefs.view === 'compare' && <><h2>跨班比較</h2>
-        <div className="teaching-actions"><label>查閱方向<select aria-label="查閱方向" value={lookupDirection} onChange={(e) => { setLookupDirection(e.target.value as 'class' | 'unit'); setLookupNode('') }}><option value="class">依班級比較</option><option value="unit">依單元／章節查閱各班</option></select></label>
-          <span>科目：{selected?.subject.name}</span>
-          {lookupDirection === 'unit' && <><label>可比較的大綱<select aria-label="可比較的大綱" value={chosenOutline?.id ?? ''} onChange={(e) => { setLookupOutline(e.target.value); setLookupNode('') }}>
+        <section className="teaching-recent-records" aria-label="最近教學紀錄"><h3>最近教學紀錄</h3>{classView.recentSessions.length ? classView.recentSessions.map(sessionCard) : <p className="teaching-empty-copy">尚無教學紀錄</p>}</section>
+        <dl className="teaching-info-rows teaching-next-plan" aria-label="下次預計進度"><div><dt>下次預計進度</dt><dd>{classView.recentSessions.find((s) => s.nextPlan)?.nextPlan || '尚未填寫'}</dd></div></dl>
+      </> : <><p>請選擇班級與科目。</p>{data.schemaVersion === 13 && retainedScope && <button disabled={!writable} onClick={() => setOutlineScope({ base: snapshot, scope: retainedScope })}>學期課程計畫</button>}</>)}
+      {prefs.view === 'compare' && <section className="teaching-comparison" aria-label="跨班比較內容">
+        <div className="comparison-filter-grid">
+          <label>查閱方向<select aria-label="查閱方向" value={lookupDirection} onChange={(e) => { setLookupDirection(e.target.value as 'class' | 'unit'); setLookupNode('') }}><option value="class">依班級比較</option><option value="unit">依單元／章節查閱各班</option></select></label>
+          <div className="comparison-subject-field"><span id="comparison-subject-label">科目</span>
+            <div className="comparison-subject-value" role="group" aria-labelledby="comparison-subject-label">
+              {selected && <SubjectColorBadge color={selected.subject.color}>{selected.subject.name}</SubjectColorBadge>}
+            </div>
+          </div>
+          <label>可比較的大綱<select aria-label="可比較的大綱" disabled={lookupDirection !== 'unit' || !outlineOptions.length} value={chosenOutline?.id ?? ''} onChange={(e) => { setLookupOutline(e.target.value); setLookupNode('') }}>
+            {!outlineOptions.length && <option value="">尚無可比較的大綱</option>}
             {outlineOptions.map((o) => <option key={o.id} value={o.id}>{teachingOutlineNameV11(o)}</option>)}</select></label>
-            <label>單元或章節<select aria-label="單元或章節" value={lookupNode} onChange={(e) => setLookupNode(e.target.value)}><option value="">全部授課章節</option>
-              {lookupChapters.map((c) => <optgroup key={c.id} label={c.name}><option value={`chapter:${c.id}`}>單元：{c.name}</option>{c.units.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}</optgroup>)}</select></label></>}
+          <ComparisonNodePickerV11 key={JSON.stringify([projectId, timetableId, selected?.scope.subjectId, chosenOutline?.id])}
+            outlineId={chosenOutline?.id ?? ''} chapters={lookupChapters} value={currentLookupNode} onChange={setLookupNode}
+            disabled={lookupDirection !== 'unit' || !chosenOutline} />
         </div>
-        {lookupDirection === 'unit' && lookupChapters.some((c) => `chapter:${c.id}` === lookupNode && !c.units.length)
+        {lookupDirection === 'unit' && lookupChapters.some((c) => nodeValue('chapter', c.id) === currentLookupNode && !c.units.length)
           && <p>此單元尚未建立章節；適用班級仍列於比較表，目前沒有可計量的授課項目。</p>}
         {lookupDirection === 'class' && <div className="teaching-actions">{pairs.filter((p) => p.scope.subjectId === selected?.scope.subjectId).map((p) => <label className="checkbox-row" key={p.scope.classId}>
           <input type="checkbox" checked={comparisonIds.includes(p.scope.classId)} onChange={() => setCompared(comparisonIds.includes(p.scope.classId)
             ? comparisonIds.filter((id) => id !== p.scope.classId) : [...comparisonIds, p.scope.classId])} />{p.schoolClass.name}</label>)}</div>}
         {comparison?.comparable ? <div className="teaching-comparison-scroll"><table><thead><tr><th scope="col">授課章節</th>{comparisonIds.map((id) => <th scope="col" key={id}>
           <button onClick={() => { select(id, selected!.scope.subjectId); changePrefs({ view: 'class' }) }}>{data.classes.find((c) => c.id === id)?.name}</button></th>)}</tr></thead>
-          <tbody>{lookupRows.map((row) => <tr key={row.unitId}><th scope="row"><button onClick={() => { setLookupDirection('unit'); setLookupNode(row.unitId) }}>{row.name}</button></th>{row.classes.map((c) => <td key={c.classId}>{c.applicable ? <button onClick={() => { select(c.classId, selected!.scope.subjectId); changePrefs({ view: 'class' }) }}>
+          <tbody>{lookupRows.map((row) => <tr key={row.unitId}><th scope="row"><button onClick={() => { setLookupDirection('unit'); setLookupOutline(comparison!.outlineId); setLookupNode(comparisonNodeValueV11(comparison!.outlineId, 'unit', row.unitId)) }}>{row.name}</button></th>{row.classes.map((c) => <td key={c.classId}>{c.applicable ? <button onClick={() => { select(c.classId, selected!.scope.subjectId); changePrefs({ view: 'class' }) }}>
             <span>{teachingStatusLabel[c.status as keyof typeof teachingStatusLabel]}</span><small>預計 {c.plannedLessons ?? '未設定'}／實際 {c.actualLessons} 節</small></button> : '此版本無對應單元'}</td>)}</tr>)}</tbody></table></div>
           : <p>請選擇使用同一大綱的班級。不同大綱或未配置的班級無法對應比較。</p>}
-      </>}
+      </section>}
       {prefs.view === 'timeline' && <><div className="panel-heading"><h2>教學時間軸</h2><button disabled={!selected || !writable} onClick={() => selected && openRecord({ scope: selected.scope, date: teachingTodayV11(), lesson: null })}>新增教學紀錄</button></div>
         <div className="teaching-timeline-filters">
-          <label>班級篩選<select value={prefs.classId ?? ''} onChange={(e) => changePrefs({ classId: e.target.value || null })}><option value="">全部班級</option>{data.classes.filter((c) => c.projectId === projectId && pairs.some((p) => p.scope.classId === c.id)).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
-          <label>科目篩選<select value={prefs.subjectId ?? ''} onChange={(e) => changePrefs({ subjectId: e.target.value || null })}><option value="">全部科目</option>{subjects.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></label>
+          <label>班級篩選<select value={prefs.classId ?? ''} onChange={(e) => changePrefs({ classId: e.target.value || null })}><option value="">全部班級</option>{data.classes.filter((c) => c.projectId === projectId && historyScopes.some((p) => p.classId === c.id)).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
+          <label>科目篩選<select value={prefs.subjectId ?? ''} onChange={(e) => changePrefs({ subjectId: e.target.value || null })}><option value="">全部科目</option>{historySubjects.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></label>
           <label>開始日期<input type="date" value={filters.from} onChange={(e) => changeFilter({ from: e.target.value })} /></label>
           <label>結束日期<input type="date" value={filters.through} onChange={(e) => changeFilter({ through: e.target.value })} /></label>
           <label>單元篩選<select value={filters.chapterId} onChange={(e) => changeFilter({ chapterId: e.target.value, unitId: '' })}><option value="">全部單元</option>{filterChapters.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
@@ -395,13 +431,18 @@ export function TeachingWorkspaceV11({ snapshot, store, projectId, timetableId, 
     const previous = projectTeachingTimelineV11(data, { ...scope, through: date })[0]
     const occurrence = teachingCandidatesV11(data, scope, date).find((c) => c.lesson.lessonId === lessonId)?.occurrence
     return <details className="full teaching-lesson-info" open><summary>教學資訊</summary>
-      <p>進行中章節：{view?.chapters.flatMap((c) => c.units).filter((u) => u.status === 'in-progress').map((u) => u.name).join('、') || '尚無'}</p>
-      <p>上次教學紀錄：{previous?.content || '尚無'}。下次預計進度：{previous?.nextPlan || '尚未填寫'}</p>
-      <button type="button" disabled={!occurrence} onClick={() => occurrence && setLessonList({ scope, occurrence: {
-        ...occurrence, key: occurrence.occurrenceId,
-        sourceDate: occurrence.kind === 'recurring' ? occurrence.sourceDate : undefined,
-      } })}>本堂教學紀錄</button>
-      <button type="button" onClick={() => { select(scope.classId, scope.subjectId); changePrefs({ view: 'class' }); onProgress() }}>查看班級教學進度</button>
+      <dl className="teaching-info-rows">
+        <div><dt>進行中章節</dt><dd>{view?.chapters.flatMap((c) => c.units).filter((u) => u.status === 'in-progress').map((u) => u.name).join('、') || '尚無'}</dd></div>
+        <div><dt>上次教學紀錄</dt><dd>{previous?.content || '尚無'}</dd></div>
+        <div><dt>下次預計進度</dt><dd>{previous?.nextPlan || '尚未填寫'}</dd></div>
+      </dl>
+      <div className="teaching-actions teaching-lesson-actions">
+        <button type="button" className="secondary-button" disabled={!occurrence} onClick={() => occurrence && setLessonList({ scope, occurrence: {
+          ...occurrence, key: occurrence.occurrenceId,
+          sourceDate: occurrence.kind === 'recurring' ? occurrence.sourceDate : undefined,
+        } })}><BookOpen size={16} aria-hidden="true" />本堂教學紀錄</button>
+        <button type="button" className="secondary-button" onClick={() => { select(scope.classId, scope.subjectId); changePrefs({ view: 'class' }); onProgress() }}><ListChecks size={16} aria-hidden="true" />查看班級教學進度</button>
+      </div>
     </details>
   }
   const toolsGroup = recordTools?.base.data.teachingTimeGroups.find((g) => g.id === recordTools.record.timeGroupId)
@@ -422,7 +463,7 @@ export function TeachingWorkspaceV11({ snapshot, store, projectId, timetableId, 
         else setRecordContext({ base: next, context: { ...recordContext.context, record: undefined }, key: crypto.randomUUID() })
       }} />}
     {outlineScope && <TeachingOutlineModalV11 snapshot={outlineScope.base} scope={outlineScope.scope} store={store} write={write}
-      readOnly={readonly || !!blockedReason || ambiguous} onClose={() => setOutlineScope(null)} />}
+      readOnly={readonly || !!blockedReason || ambiguous} onSaved={() => setNotice('已儲存至此裝置。')} onDeleted={() => setNotice('已刪除課程計畫。')} onClose={() => setOutlineScope(null)} />}
     {lessonList && <Modal trapFocus title="本堂教學紀錄" onClose={() => setLessonList(null)}>
       <p>{lessonList.occurrence.date} · {lessonList.occurrence.className} · {lessonList.occurrence.startTime}–{lessonList.occurrence.endTime}</p>
       {projectLessonTeachingV11(data, { ...lessonList.scope, lesson: lessonRef(lessonList.occurrence), date: lessonList.occurrence.date }).records.map(sessionCard)}

@@ -1,3 +1,6 @@
+import { currentAssignmentV13 } from '../data/subjectBindingsV13'
+import { latestOutlineAssignmentsV11 } from '../data/outlineAssignmentsV11'
+import { useAccountSpaceExitGuard } from '../auth/AccountSpaceExitContext'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Modal } from './Modal'
 import type { AppDataV11, SessionUnitRefV11, TeachingDraftLocalV1, TeachingScopeV11,
@@ -59,9 +62,10 @@ export function TeachingRecordModalV11({ snapshot, context, store, write, onClos
   const dirty = JSON.stringify(form) !== baseline.current
   const unit = data.teachingUnits.find((u) => u.id === scope.teachingUnitId)!
   const candidates = teachingCandidatesV11(data, scope, form.date)
-  const assignments = data.classOutlineAssignments.filter((a) => a.projectId === scope.projectId
+  const assignmentCandidates = data.classOutlineAssignments.filter((a) => a.projectId === scope.projectId
     && a.timetableId === scope.timetableId && a.classId === scope.classId && a.subjectId === scope.subjectId
-    && (record ? true : a.effectiveStart <= form.date && (!a.effectiveEnd || a.effectiveEnd >= form.date)))
+    && (record ? true : currentAssignmentV13(data, a, form.date) && a.effectiveStart <= form.date && (!a.effectiveEnd || a.effectiveEnd >= form.date)))
+  const assignments = record ? assignmentCandidates : latestOutlineAssignmentsV11(data, assignmentCandidates)
   const availableUnits = assignments.flatMap((a) => data.outlineRevisions.find((r) => r.id === a.revisionId)?.chapters
     .flatMap((c) => c.units.map((u) => ({ ...u, chapter: c.name, chapterId: c.id, assignmentId: a.id }))) ?? [])
   const [chosenGroups, setChosenGroups] = useState<string[]>([])
@@ -195,6 +199,7 @@ export function TeachingRecordModalV11({ snapshot, context, store, write, onClos
     finally { busyRef.current = false; setBusy(false) }
   }
   const update = <K extends keyof Form>(key: K, value: Form[K]) => { setForm((f) => ({ ...f, [key]: value })); setPreview(null) }
+  useAccountSpaceExitGuard(true, close, 100)
   const stats = preview ? projectTeachingStatisticsV11(preview.candidate, scope) : null
   return <div className="teaching-modal"><Modal trapFocus title={record ? '編輯教學紀錄' : '新增教學紀錄'} onClose={close}>
     <form className="teaching-record-form" onSubmit={(e) => { e.preventDefault(); prepare() }}>

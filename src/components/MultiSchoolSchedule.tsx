@@ -1,3 +1,4 @@
+import { SubjectColorBadge } from './SubjectColorBadge'
 import { useEffect, useMemo, useState, type CSSProperties, type DragEvent, type ReactNode } from 'react'
 import type { ScheduleViewPreference } from '../lib/scheduleDisplay'
 import { AlertTriangle, MapPin } from 'lucide-react'
@@ -92,7 +93,7 @@ function LessonCard({ lesson, previous, onClick, draggable, readOnly, onDragStar
   >
     <div className="multi-lesson-time"><strong>{lesson.kind === 'one-off' && lesson.timeMode === 'custom' ? '自訂時間' : lesson.periodLabel}</strong><span>{lesson.startTime}–{lesson.endTime}</span></div>
     <div className="multi-lesson-body">
-      <div className="multi-lesson-title"><strong>{lesson.subjectName}</strong>{statusLabel && <em>{statusLabel}</em>}{hasConflict && <em className="conflict-label"><AlertTriangle size={12} />衝堂</em>}</div>
+      <div className="multi-lesson-title"><SubjectColorBadge color={lesson.subjectColor}>{lesson.subjectName}</SubjectColorBadge>{statusLabel && <em>{statusLabel}</em>}{hasConflict && <em className="conflict-label"><AlertTriangle size={12} />衝堂</em>}</div>
       <span>{lesson.className}</span>
       <small>{lesson.schoolName}</small>
       {lesson.room && <small><MapPin size={11} />{lesson.room}</small>}

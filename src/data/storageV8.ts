@@ -1,3 +1,4 @@
+import { assertNoV12Writer } from './v12Keys'
 import type { StorageStatus } from '../hooks/useLocalStorage'
 import type { AppDataV7, AppDataV8 } from '../types'
 import { loadV8ActivationMetadata, loadV8BootstrapMetadata, loadV8Transaction } from './activationV8'
@@ -263,6 +264,7 @@ export function persistAppDataV8(
   expectation: AppDataV8WriteExpectation,
   confirmedRevision: number,
 ): AppDataV8WriteConfirmation {
+  assertNoV12Writer(storage)
   if (!isCompatibleAppDataV8(current)) throw failure('invalid-current', 'Refusing to update from invalid AppData v8')
   if (!isCompatibleAppDataV8(next)) throw failure('invalid-next', 'Refusing to persist invalid AppData v8')
   if (!isSafeAppDataV8Update(current, next)) throw failure('unsafe-update', 'Refusing an unsafe AppData v8 update')

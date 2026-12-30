@@ -1,3 +1,4 @@
+import { classInTimetable } from '../data/classScopeV12'
 import { useCallback, useRef, useState } from 'react'
 import type { LessonDraftV4 } from '../data/lessonsV4'
 import { createFormalLessonManagementV9Controller, FormalLessonV9Error,
@@ -73,7 +74,7 @@ export function toFormalLessonEditorDataV9(document: AppDataV9,
     subjects: document.subjects.filter((item) => subjectIds.has(item.id)),
     teachingUnitSubjects: document.teachingUnitSubjects.filter((item) => item.projectId === project.id
       && unitIds.has(item.teachingUnitId) && subjectIds.has(item.subjectId)),
-    classes: document.classes.filter((item) => item.projectId === project.id && unitIds.has(item.teachingUnitId)),
+    classes: document.classes.filter((item) => item.projectId === project.id && unitIds.has(item.teachingUnitId) && classInTimetable(document, item, timetable.id)),
     recurringLessons: document.recurringLessons.filter((item) => item.projectId === project.id
       && item.timetableId === timetable.id),
     overrides: document.overrides.filter((item) => item.projectId === project.id

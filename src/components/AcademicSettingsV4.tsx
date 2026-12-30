@@ -1,3 +1,4 @@
+import { SchoolColorInput } from './TraditionalColorInput'
 import { useEffect, useMemo, useRef, useState, type Dispatch, type FormEvent, type SetStateAction } from 'react'
 import {
   removeSchool,
@@ -29,7 +30,7 @@ export function AcademicSettingsV4({ data, setData, page = 'schools', storageSta
   const projectId = data.activeProjectId!
   const schools = data.schools.filter((item) => item.projectId === projectId)
   const units = data.teachingUnits.filter((item) => item.projectId === projectId)
-  const [schoolDraft, setSchoolDraft] = useState({ name: '', color: '#718B6C', schoolLevel: 'senior-high' as SchoolLevel, unitName: '', startDate: '', endDate: '' })
+  const [schoolDraft, setSchoolDraft] = useState({ name: '', color: '#005CAF', schoolLevel: 'senior-high' as SchoolLevel, unitName: '', startDate: '', endDate: '' })
   const [unitDraft, setUnitDraft] = useState({ schoolId: schools[0]?.id ?? '', name: '', schoolLevel: 'senior-high' as SchoolLevel, startDate: '', endDate: '' })
   const [showSchoolForm, setShowSchoolForm] = useState(true)
   const [showUnitForm, setShowUnitForm] = useState(false)
@@ -66,7 +67,7 @@ export function AcademicSettingsV4({ data, setData, page = 'schools', storageSta
     setCreationResult(`已建立「${creationSubmission.label}」，可在上方卡片查看並編輯。`)
     if (creationSubmission.kind === 'school') {
       setShowSchoolForm(false)
-      setSchoolDraft({ name: '', color: '#718B6C', schoolLevel: 'senior-high', unitName: '', startDate: '', endDate: '' })
+      setSchoolDraft({ name: '', color: '#005CAF', schoolLevel: 'senior-high', unitName: '', startDate: '', endDate: '' })
       setUnitDraft((current) => ({ ...current, schoolId: school.id }))
     } else {
       setShowUnitForm(false)
@@ -161,7 +162,7 @@ export function AcademicSettingsV4({ data, setData, page = 'schools', storageSta
     <section className="settings-create-section"><div className="settings-create-heading"><div><strong>新增學校與第一個學制</strong><p>單次建立學校與學制設定；不會建立新的專案或教師課表。</p></div><button type="button" onClick={() => setShowSchoolForm((current) => !current)} disabled={!editable || Boolean(creationSubmission)} aria-expanded={showSchoolForm}>{showSchoolForm ? '收合' : '新增學校與學制'}</button></div>
     {showSchoolForm && <form className="form-grid settings-subform" onSubmit={(event) => createFromForm('school', event)}>
       <label className="full">學校名稱<input aria-label="新學校名稱" value={schoolDraft.name} onChange={(event) => setSchoolDraft({ ...schoolDraft, name: event.target.value })} disabled={!editable || Boolean(creationSubmission)} required /></label>
-      <label>學校識別色<input aria-label="新學校識別色" type="color" value={schoolDraft.color} onChange={(event) => setSchoolDraft({ ...schoolDraft, color: event.target.value })} disabled={!editable || Boolean(creationSubmission)} /></label>
+      <label>學校識別色<SchoolColorInput aria-label="新學校識別色" value={schoolDraft.color} onChange={(event) => setSchoolDraft({ ...schoolDraft, color: event.target.value })} disabled={!editable || Boolean(creationSubmission)} /></label>
       <label>第一個學制<select aria-label="新學校第一個學制" value={schoolDraft.schoolLevel} onChange={(event) => setSchoolDraft({ ...schoolDraft, schoolLevel: event.target.value as SchoolLevel })} disabled={!editable || Boolean(creationSubmission)}>{Object.entries(levelLabel).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
       {schoolDraft.schoolLevel === 'other' && <label className="full">自訂學制名稱<input aria-label="新學校自訂學制名稱" value={schoolDraft.unitName} onChange={(event) => setSchoolDraft({ ...schoolDraft, unitName: event.target.value })} disabled={!editable || Boolean(creationSubmission)} required /></label>}
       <label>起始日<input aria-label="新學校學制起始日" type="date" value={schoolDraft.startDate} onChange={(event) => setSchoolDraft({ ...schoolDraft, startDate: event.target.value })} disabled={!editable || Boolean(creationSubmission)} required /></label>

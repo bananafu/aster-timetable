@@ -1,3 +1,4 @@
+import type { TimetableDeletionPreviewV11 } from './data/timetableDeletionV11'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { TeachingShellV11 } from './teachingUIV11'
 import { Plus } from 'lucide-react'
@@ -12,6 +13,7 @@ import { FirstUseView, ProjectLifecycleView, type ProjectLifecycleViewData } fro
 import { MultiSchoolSchedule } from './components/MultiSchoolSchedule'
 import { OverviewCalendar } from './components/OverviewCalendar'
 import { Sidebar } from './components/Sidebar'
+import { useAccountSpaceExitGuard } from './auth/AccountSpaceExitContext'
 import { usePreviewAccount } from './auth/PreviewAccountContext'
 import { TimetableControls, TimetableForm, TimetableInfoDialog } from './components/TimetableControls'
 import { Topbar } from './components/Topbar'
@@ -49,7 +51,7 @@ type TimetableDialog = {
   source?: Timetable
   defaultDate: string
   actions: Actions['timetable']
-  impact: { lessons: number; overrides: number; oneOffLessons: number }
+  impact: { lessons: number; overrides: number; oneOffLessons: number; owned?: TimetableDeletionPreviewV11 }
 }
 type LifecycleDialog = { initialPage: 'root' | 'blank' | 'term' | 'schools'; data: ProjectLifecycleViewData;
   actions: ProjectLifecycleActions; deletionMessage: (id: string) => string }
@@ -205,6 +207,7 @@ export function FormalV9Workspace({ data, selection, onProjectChange, onTimetabl
   const writable = hostWritable && !pending
   const modalOpen = Boolean(resource || lifecycle || tableDialog || addChoiceOpen || lessonEditor || oneOffEditor
     || eventManagerOpen || teaching?.busy || previewLesson)
+  useAccountSpaceExitGuard(modalOpen || pending)
   const status: StorageStatus = teaching?.storageStatus ?? (source.kind === 'preview' ? 'conflict'
     : host?.status === 'conflict' ? 'conflict'
       : host?.status === 'write-error' ? 'write-error' : writable ? 'saved' : 'read-error')
@@ -356,7 +359,7 @@ export function FormalV9Workspace({ data, selection, onProjectChange, onTimetabl
     setTableNotice('')
     setTableDialog({ mode, projectId: project.id, source: mode === 'edit' ? timetable : undefined, defaultDate: toDateKey(new Date()),
       actions: actions.timetable, impact: { lessons: impact?.recurringLessons ?? 0,
-        overrides: impact?.changes ?? 0, oneOffLessons: impact?.oneOffLessons ?? 0 } })
+        overrides: impact?.changes ?? 0, oneOffLessons: impact?.oneOffLessons ?? 0, owned: impact?.owned } })
   }
   const writeTimetable = async (operation: () => Promise<unknown>, message: string) => {
     if (!writable || submittingRef.current) return
@@ -521,7 +524,6 @@ export function FormalV9Workspace({ data, selection, onProjectChange, onTimetabl
         </section>}
         </div> : null)}
     </main>
-    {teaching?.overlays}
     {previewLesson && teaching && <LessonEditor data={toFormalLessonEditorDataV9(data, selection, previewLesson.id)!}
       hideTeachingUnitNames
       lessonId={previewLesson.id} occurrenceDate={previewLesson.date} occurrenceOverrideId={previewLesson.overrideId}
@@ -598,7 +600,8 @@ export function FormalV9Workspace({ data, selection, onProjectChange, onTimetabl
       onCreated={(mode, id, scope) => {
         const pending = lessonResourceCreated.current
         if (pending && scope && pending.mode === mode && pending.projectId === scope.projectId
-          && pending.teachingUnitId === scope.teachingUnitId) pending.select(id)
+          && pending.timetableId === scope.timetableId && pending.teachingUnitId === scope.teachingUnitId) pending.select(id)
       }} onClose={closeResource} />}
+    {teaching?.overlays}
   </div>
 }

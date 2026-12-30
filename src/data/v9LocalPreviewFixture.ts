@@ -1,3 +1,4 @@
+import { SUBJECT_TRADITIONAL_COLORS, SCHOOL_TRADITIONAL_COLORS } from './traditionalColors'
 import { createEmptyAppDataV8 } from './storageV8'
 import { createClassV9, createEmptyProjectV9, createSchoolV9 } from './managementV9'
 import { configureTeacherSubjectV9, createBlankProjectV9, createTeacherSubjectV9,
@@ -19,7 +20,10 @@ export function createV9LocalPreviewFixture(): AppDataV9 {
   }, id)
   const projectId = data.activeProjectId!
   const firstUnit = data.teachingUnits[0]
-  data = createSchoolV9(data, projectId, { name: '城南高中', color: '#718B6C' }, 'preview-school-b')
+  // New synthetic fixtures only. Existing Preview/account bytes are never normalized.
+  data = { ...data, schools: data.schools.map((school) => school.id === firstUnit.schoolId
+    ? { ...school, color: SCHOOL_TRADITIONAL_COLORS[0].main } : school) }
+  data = createSchoolV9(data, projectId, { name: '城南高中', color: SCHOOL_TRADITIONAL_COLORS[1].main }, 'preview-school-b')
   data = createTeachingUnitV9(data, projectId, {
     schoolId: 'preview-school-b', name: '高中部', schoolLevel: 'senior-high',
     startDate: '2026-03-01', endDate: '2026-06-30', periods: firstUnit.periods,
@@ -34,14 +38,14 @@ export function createV9LocalPreviewFixture(): AppDataV9 {
     { name: '陳老師課表', teacherName: '陳老師' }, 'preview-timetable-b')
 
   data = createTeacherSubjectV9(data, projectId, 'preview-timetable-a', {
-    name: '國文', shortName: '國', color: '#A66D52', applicableSchoolLevels: ['junior-high', 'senior-high'],
+    name: '國文', shortName: '國', color: SUBJECT_TRADITIONAL_COLORS['core.chinese-language'].main, applicableSchoolLevels: ['junior-high', 'senior-high'],
   }, 'preview-subject-a')
   data = configureTeacherSubjectV9(data, projectId, 'preview-timetable-a', firstUnit.id,
     'preview-subject-a', 'preview-subject-a-unit-a')
   data = configureTeacherSubjectV9(data, projectId, 'preview-timetable-a', 'preview-unit-b',
     'preview-subject-a', 'preview-subject-a-unit-b')
   data = createTeacherSubjectV9(data, projectId, 'preview-timetable-b', {
-    name: '數學', shortName: '數', color: '#647C88', applicableSchoolLevels: [firstUnit.schoolLevel],
+    name: '數學', shortName: '數', color: SUBJECT_TRADITIONAL_COLORS['core.mathematics'].main, applicableSchoolLevels: [firstUnit.schoolLevel],
   }, 'preview-subject-b')
   data = configureTeacherSubjectV9(data, projectId, 'preview-timetable-b', firstUnit.id,
     'preview-subject-b', 'preview-subject-b-unit-a')

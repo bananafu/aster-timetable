@@ -1,3 +1,4 @@
+import { SchoolColorInput } from './TraditionalColorInput'
 import { useEffect, useState, type FormEvent } from 'react'
 import type { AppDataV9 } from '../types/v9'
 import type { SchoolLevel } from '../types'
@@ -19,7 +20,7 @@ type Props = {
   onCommit: (label: string, produce: (current: AppDataV9) => AppDataV9, expectedRaw: string) => Promise<boolean>
 }
 const id = () => crypto.randomUUID()
-const blankSchool = (): SchoolV8Draft => ({ name: '', color: '#A5A051' })
+const blankSchool = (): SchoolV8Draft => ({ name: '', color: '#005CAF' })
 const blankUnit = (data: AppDataV9, projectId: string): TeachingUnitV8Draft => {
   const source = data.teachingUnits.find((item) => item.projectId === projectId)
   const schoolId = data.schools.find((item) => item.projectId === projectId)?.id ?? ''
@@ -179,7 +180,7 @@ export function AcademicClassManagerV9({ data, projectId, section, writable, onC
       {mode !== null && mode !== 'class' && <form className="form-grid" aria-label="新版管理表單" onSubmit={(event) => void save(event)}>
         <h3 className="full">{editingId ? '編輯' : '新增'}{mode === 'school' ? '學校' : mode === 'unit' ? '任教單位' : '班級'}</h3>
         {mode === 'school' && <><label>學校名稱<input required value={schoolDraft.name} onChange={(event) => setSchoolDraft({ ...schoolDraft, name: event.target.value })} /></label>
-          <label>學校顏色<input type="color" value={schoolDraft.color} onChange={(event) => setSchoolDraft({ ...schoolDraft, color: event.target.value })} /></label></>}
+          <label>學校顏色<SchoolColorInput value={schoolDraft.color} onChange={(event) => setSchoolDraft({ ...schoolDraft, color: event.target.value })} /></label></>}
         {mode === 'unit' && <><label>所屬學校<select value={unitDraft.schoolId} onChange={(event) => setUnitDraft({ ...unitDraft, schoolId: event.target.value })}>{schools.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
           <label>任教單位名稱<input required value={unitDraft.name} onChange={(event) => setUnitDraft({ ...unitDraft, name: event.target.value })} /></label>
           <label>學制<select value={unitDraft.schoolLevel} onChange={(event) => setUnitDraft({ ...unitDraft, schoolLevel: event.target.value as SchoolLevel })}><option value="senior-high">高中部</option><option value="junior-high">國中部</option><option value="other">其他</option></select></label>

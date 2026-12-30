@@ -165,7 +165,7 @@ export function OneTimeLessonManagerV8({ data, setData, status, persistence, wri
             {item.label}（{item.startTime}–{item.endTime}）</option>)}</select></label>
         <label>教室<input value={fields.room} onChange={(event) => setFields({ ...fields, room: event.target.value })} /></label>
       </>}
-      <button type="submit" disabled={!canWrite}>儲存單次操作</button>
+      <button type="submit" className="primary-button" disabled={!canWrite}>儲存單次操作</button>
     </form>}
     <h4>單次異動紀錄</h4>
     {records.changes.length === 0 && records.extras.length === 0 && <p>尚無單次異動或額外課程。</p>}

@@ -4,7 +4,7 @@ export type AlternatingWeekPattern = 'A' | 'B'
 export type DataOrigin = 'demo' | 'user'
 export type ScheduleDensity = 'comfortable' | 'compact'
 
-export interface Subject { id: string; name: string; shortName: string; color: string; applicableSchoolLevels?: import('./v4').SchoolLevel[]; origin?: DataOrigin }
+export interface Subject { archivedAt?: string; id: string; name: string; shortName: string; color: string; applicableSchoolLevels?: import('./v4').SchoolLevel[]; origin?: DataOrigin }
 export interface SchoolClass { id: string; name: string; grade?: number; classNumber?: number; room?: string; origin?: DataOrigin }
 
 export interface SchoolPeriod {

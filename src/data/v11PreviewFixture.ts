@@ -1,3 +1,4 @@
+import { registerV11StorageScope, v11StorageScope } from './v11StorageScope'
 import { createV9LocalPreviewFixture } from './v9LocalPreviewFixture'
 import { migrateV9ToV10Candidate } from './migrateV9ToV10'
 import { migrateV10ToV11Candidate } from './migrateV10ToV11'
@@ -11,13 +12,16 @@ export type TeachingStoreV11 = Pick<Storage, 'getItem' | 'setItem' | 'removeItem
 export function scopedV11PreviewStore(backend: TeachingStoreV11): TeachingStoreV11 {
   const keys = () => Array.from({ length: backend.length }, (_, i) => backend.key(i))
     .filter((key): key is string => !!key?.startsWith(V11_PREVIEW_PREFIX))
-  return {
+  const store: TeachingStoreV11 = {
     get length() { return keys().length },
     key: (i) => keys()[i]?.slice(V11_PREVIEW_PREFIX.length) ?? null,
     getItem: (key) => backend.getItem(V11_PREVIEW_PREFIX + key),
     setItem: (key, value) => backend.setItem(V11_PREVIEW_PREFIX + key, value),
     removeItem: (key) => backend.removeItem(V11_PREVIEW_PREFIX + key),
   }
+  registerV11StorageScope(store, { id: V11_PREVIEW_PREFIX, lockName: `${V11_PREVIEW_PREFIX}transaction`,
+    acceptsEvent: (key) => key === null || key.startsWith(V11_PREVIEW_PREFIX) })
+  return store
 }
 
 export function createV11PreviewFixture() {
@@ -46,7 +50,7 @@ export function createV11PreviewFixture() {
 }
 
 export async function initializeV11PreviewFixture(store: TeachingStoreV11) {
-  return navigator.locks.request('toki-disposable-v11-preview-initialize', { mode: 'exclusive' }, async () => {
+  return navigator.locks.request(`${v11StorageScope(store)?.id ?? V11_PREVIEW_PREFIX}initialize`, { mode: 'exclusive' }, async () => {
   // Existing/incomplete evidence is never replaced or silently reset.
   if (store.length !== 0) return
   await initializeFreshV11(store)

@@ -1,3 +1,4 @@
+import { classOwnerFields, classInTimetable } from './classScopeV12'
 import type { AcademicTermDescriptor } from '../types'
 import type { AppDataV9 } from '../types/v9'
 import { formatClassCode, isGradeValidForLevel } from '../lib/classes'
@@ -42,17 +43,18 @@ const idAvailable = (data: AppDataV9, id: string) => {
 const classFields = (data: AppDataV9, projectId: string, draft: ClassV8Draft, exceptId?: string) => {
   const unit = data.teachingUnits.find((item) => item.id === draft.teachingUnitId && item.projectId === projectId)
   if (!unit) throw new Error('TeachingUnit does not belong to Project.')
+  const owner = classOwnerFields(data, projectId, draft, data.classes.find((c) => c.id === exceptId))
   const structured = draft.grade !== undefined || draft.classNumber !== undefined
   if (structured && (draft.grade === undefined || draft.classNumber === undefined
     || !isGradeValidForLevel(unit.schoolLevel, draft.grade) || !Number.isInteger(draft.classNumber)
     || draft.classNumber <= 0)) throw new Error('Grade and class number are invalid.')
   if (!structured && !draft.name?.trim()) throw new Error('Class name is required.')
   if (structured && data.classes.some((item) => item.id !== exceptId && item.teachingUnitId === unit.id
-    && item.grade === draft.grade && item.classNumber === draft.classNumber)) {
+    && classInTimetable(data, item, owner.timetableId) && item.grade === draft.grade && item.classNumber === draft.classNumber)) {
     throw new Error('Grade and class number already exist.')
   }
   if (draft.room && draft.room.length > 15) throw new Error('Room must be at most 15 characters.')
-  return { teachingUnitId: unit.id,
+  return { ...owner, teachingUnitId: unit.id,
     name: structured ? formatClassCode(draft.grade!, draft.classNumber!) : draft.name!.trim(),
     grade: draft.grade, classNumber: draft.classNumber, room: draft.room?.trim() || undefined }
 }

@@ -1,3 +1,4 @@
+import { SubjectColorBadge } from './SubjectColorBadge'
 import type { CSSProperties } from 'react'
 import { getTermForDate } from '../lib/academic'
 import { dayNames, formatShortDate, toDateKey } from '../lib/date'
@@ -27,7 +28,7 @@ export function TimeCalendar({ data, weekDays, onCourseClick }: { data: AppData;
         const schoolClass = data.classes.find((item) => item.id === slot.classId)
         const top = minutesFromStart(period.startTime) / 60 * HOUR_HEIGHT
         const height = Math.max(34, (minutesFromStart(period.endTime) - minutesFromStart(period.startTime)) / 60 * HOUR_HEIGHT)
-        return <button key={period.id} className="time-item course-time-item" style={{ '--course': subject?.color, top, height } as CSSProperties} onClick={() => onCourseClick(date, period.id)}><strong>{subject?.name}</strong><span>{schoolClass?.name}・{period.startTime}</span></button>
+        return <button key={period.id} className="time-item course-time-item" style={{ top, height }} onClick={() => onCourseClick(date, period.id)}>{subject && <SubjectColorBadge color={subject.color}>{subject.name}</SubjectColorBadge>}<span>{schoolClass?.name}・{period.startTime}</span></button>
       })}
       {data.events.filter((event) => event.date === toDateKey(date)).map((event) => {
         const top = minutesFromStart(event.startTime) / 60 * HOUR_HEIGHT

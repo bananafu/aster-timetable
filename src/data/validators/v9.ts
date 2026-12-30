@@ -1,3 +1,5 @@
+import { isSubjectHistoryView } from '../subjectBindingsV13'
+import { structuredClassIdentity, validTeacherClassView } from '../classScopeV12'
 import { SCHOOL_LEVELS, type AppDataV8, type TimetableProject } from '../../types'
 import type { AppDataV9, CalendarEventV9, SubjectV9 } from '../../types/v9'
 import { normalizeSubjectText } from '../../lib/subjectSearch'
@@ -5,7 +7,7 @@ import { isCompatibleAppDataV8, isSafeAppDataV8Update } from './v8'
 import { isSafeAcademicPeriodUpdateV9 } from '../academicPeriodSafetyV9'
 
 const subjectKeys = new Set([
-  'id', 'name', 'shortName', 'color', 'applicableSchoolLevels', 'origin', 'projectId', 'timetableId',
+  'id', 'name', 'shortName', 'color', 'applicableSchoolLevels', 'origin', 'projectId', 'timetableId', 'archivedAt',
 ])
 const eventKeys = new Set(['id', 'projectId', 'teachingUnitId', 'title', 'type', 'date',
   'startTime', 'endTime', 'endDate', 'allDay', 'location', 'notes', 'color', 'origin',
@@ -129,9 +131,7 @@ function validUnsetProjects(data: AppDataV9): boolean {
   })())) return false
   const structuredClasses = data.classes.filter((item) => unset.has(item.projectId)
     && item.grade !== undefined && item.classNumber !== undefined)
-  if (new Set(structuredClasses.map((item) => JSON.stringify([
-    item.teachingUnitId, item.grade, item.classNumber,
-  ]))).size !== structuredClasses.length) return false
+  if (new Set(structuredClasses.map((item) => structuredClassIdentity(data, item))).size !== structuredClasses.length) return false
   const pairs = new Set<string>()
   for (const relation of data.teachingUnitSubjects.filter((item) => unset.has(item.projectId))) {
     const unit = units.get(relation.teachingUnitId)
@@ -322,6 +322,7 @@ function validSubject(value: unknown): value is SubjectV9 {
     && named(value.color) && Array.isArray(value.applicableSchoolLevels) && value.applicableSchoolLevels.length > 0
     && new Set(value.applicableSchoolLevels).size === value.applicableSchoolLevels.length
     && value.applicableSchoolLevels.every((level) => SCHOOL_LEVELS.includes(level as never))
+    && (value.archivedAt === undefined || typeof value.archivedAt === 'string' && !Number.isNaN(Date.parse(value.archivedAt)) && new Date(value.archivedAt).toISOString() === value.archivedAt)
     && (value.origin === undefined || value.origin === 'demo' || value.origin === 'user')
 }
 
@@ -331,7 +332,8 @@ export function isCompatibleAppDataV9(value: unknown): value is AppDataV9 {
     if (!record(value) || value.schemaVersion !== 9 || !Array.isArray(value.subjects)
       || !value.subjects.every(validSubject)) return false
     const data = value as AppDataV9
-    if (!validUnsetProjects(data)) return false
+    if (!isSubjectHistoryView(data) && data.subjects.some((s) => s.archivedAt !== undefined)) return false
+    if (!validUnsetProjects(data) || !validTeacherClassView(data)) return false
     if (!data.events.every((event) => validV9Event(data, event))) return false
     const timetables = new Map(data.timetables.map((item) => [item.id, item]))
     const subjects = new Map(data.subjects.map((item) => [item.id, item]))
@@ -339,13 +341,16 @@ export function isCompatibleAppDataV9(value: unknown): value is AppDataV9 {
     const shortNames = new Set<string>()
     for (const subject of data.subjects) {
       if (timetables.get(subject.timetableId)?.projectId !== subject.projectId) return false
+      if (isSubjectHistoryView(data) && subject.archivedAt) continue
       const nameKey = JSON.stringify([subject.timetableId, normalizeSubjectText(subject.name)])
       const shortKey = JSON.stringify([subject.timetableId, normalizeSubjectText(subject.shortName)])
       if (names.has(nameKey) || shortNames.has(shortKey)) return false
       names.add(nameKey)
       shortNames.add(shortKey)
     }
-    if (!isCompatibleAppDataV8(asV8ValidationProjection(data))) return false
+    const v8Projection = asV8ValidationProjection(data)
+    v8Projection.subjects = v8Projection.subjects.map(({ archivedAt, ...subject }) => { void archivedAt; return subject })
+    if (!isCompatibleAppDataV8(v8Projection)) return false
     const ownedBy = (subjectId: string, timetableId: string | null | undefined) =>
       named(timetableId) && subjects.get(subjectId)?.timetableId === timetableId
     return data.recurringLessons.every((item) => ownedBy(item.subjectId, item.timetableId))

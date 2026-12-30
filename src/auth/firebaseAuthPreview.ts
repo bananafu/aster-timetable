@@ -1,6 +1,6 @@
 import { initializeApp } from 'firebase/app'
 import { browserLocalPersistence, getAuth, GoogleAuthProvider, onAuthStateChanged,
-  setPersistence, signInWithPopup, signOut, type Auth, type User } from 'firebase/auth'
+  setPersistence, signInWithPopup, signOut, getIdTokenResult, type Auth, type User } from 'firebase/auth'
 
 export interface AuthIdentity {
   uid: string
@@ -11,6 +11,8 @@ export interface AuthIdentity {
 
 export interface AuthAdapter {
   configured: boolean
+  projectId?: string
+  verifyIdentity?: (uid: string) => Promise<void>
   subscribe: (onUser: (user: AuthIdentity | null) => void, onError: () => void) => () => void
   signIn: () => Promise<void>
   signOut: () => Promise<void>
@@ -61,6 +63,13 @@ export function createFirebaseAuthPreviewAdapter(config: FirebasePreviewConfig =
   }
   return {
     configured: true,
+    projectId: config.projectId,
+    verifyIdentity: async (uid) => {
+      const user = auth.currentUser
+      if (!user || user.uid !== uid) throw new Error('auth/identity-changed')
+      const token = await getIdTokenResult(user, true)
+      if (auth.currentUser?.uid !== uid || token.claims.aud !== config.projectId) throw new Error('auth/identity-changed')
+    },
     subscribe: (onUser, onError) => onAuthStateChanged(auth, (user) => onUser(identity(user)), onError),
     signIn: async () => {
       await setPersistence(auth, browserLocalPersistence)

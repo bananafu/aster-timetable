@@ -1,3 +1,4 @@
+import { SubjectColorInput } from './TraditionalColorInput'
 import { useEffect, useMemo, useState, type Dispatch, type FormEvent, type SetStateAction } from 'react'
 import { DEFAULT_SUBJECT_CATALOG, OPTIONAL_SUBJECT_CATALOG } from '../data/defaultSubjects'
 import {
@@ -328,7 +329,7 @@ export function TeachingUnitSubjectManagerV8({
         <label>簡稱<input aria-label={editingSubjectId ? '編輯科目簡稱' : '新科目簡稱'} value={draft.shortName} disabled={!editable} onChange={(event) => {
           setDraft((current) => ({ ...current, shortName: event.target.value })); session.clearMessage()
         }} /></label>
-        <label>顏色<input aria-label={editingSubjectId ? '編輯科目顏色' : '新科目顏色'} type="color" value={draft.color} disabled={!editable} onChange={(event) => {
+        <label>顏色<SubjectColorInput aria-label={editingSubjectId ? '編輯科目顏色' : '新科目顏色'} value={draft.color} disabled={!editable} onChange={(event) => {
           setDraft((current) => ({ ...current, color: event.target.value })); session.clearMessage()
         }} /></label>
         {editingSubjectId && <p className="teaching-unit-subject-edit-note">名稱、簡稱與顏色會同步更新所有使用這個科目的學校與學制。</p>}

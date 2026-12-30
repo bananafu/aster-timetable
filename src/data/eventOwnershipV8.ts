@@ -8,7 +8,7 @@ import type {
   TeachingUnit,
 } from '../types'
 
-type EventOwnershipContext = Pick<AppDataV7, 'projects' | 'timetables' | 'teachingUnits'>
+type EventOwnershipContext = Pick<AppDataV7, 'timetables' | 'teachingUnits'> & { projects: Pick<TimetableProject, 'id'>[] }
 export type DerivedEventOwnershipV8 =
   | { ownershipStatus: 'resolved'; timetableId: string }
   | { ownershipStatus: 'unresolved'; ownershipIssue: EventOwnershipIssueV8 }
