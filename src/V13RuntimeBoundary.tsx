@@ -16,7 +16,7 @@ interface View { kind: 'checking' | 'upgrade' | 'confirm' | 'active' | 'legacy' 
   plan?: UpgradePlanV13; inspection?: V11RecoveryInspection; target?: V11HostSnapshot; rolledBack?: boolean }
 const message = '資料升級或驗證尚未完成。原 V12、V13 候選、備份與故障證據已保留；未切換至其他資料空間。'
 /** Mounts only one verified Host. It never activates existing data merely because a link was opened. */
-export function V13RuntimeBoundary({ store, children }: { store: TeachingStoreV11; children: (target: TeachingStoreV11) => ReactNode }) {
+export function V13RuntimeBoundary({ store, children }: { store: TeachingStoreV11; children: (target: TeachingStoreV11, accountStore: TeachingStoreV11) => ReactNode }) {
   const account = usePreviewAccount(), owner = v11StorageScope(store)?.owner
   const sourceLabel = owner?.uid ? account?.user?.uid === owner.uid ? account.user.email || account.user.name || '目前 Google 帳戶' : '上次選定的帳戶離線空間' : '未登入本機資料空間'
   const [view, setView] = useState<View>({ kind: 'checking' })
@@ -52,6 +52,7 @@ export function V13RuntimeBoundary({ store, children }: { store: TeachingStoreV1
     const external = (event: StorageEvent) => {
       const scoped = v11StorageScope(store)
       const logicalKey = event.key && scoped && event.key.startsWith(scoped.id) ? event.key.slice(scoped.id.length) : event.key
+      if (logicalKey?.startsWith('toki-r6-sync:')) return
       // The mounted Host owns ordinary revision refresh; do not unmount editors for local or data events.
       if (logicalKey && (viewRef.current.kind === 'active' && isV13DataKey(logicalKey) || viewRef.current.kind === 'legacy' && isV12DataKey(logicalKey))) return
       if (scoped ? acceptsSpaceEvent(store, event.key) : event.key === null || event.key.startsWith('aster-timetable-') || event.key.startsWith('toki-v13-') || event.key.startsWith('toki-v11-')) {
@@ -78,8 +79,8 @@ export function V13RuntimeBoundary({ store, children }: { store: TeachingStoreV1
       const anchor = document.createElement('a'); anchor.href = url; anchor.download = 'toki-v13-recovery.json'; anchor.click(); URL.revokeObjectURL(url)
     } catch { setError(message) }
   }
-  if (view.kind === 'legacy') return <>{children(legacyStore)}</>
-  if (view.kind === 'active') return <>{children(targetStore)}</>
+  if (view.kind === 'legacy') return <>{children(legacyStore, store)}</>
+  if (view.kind === 'active') return <>{children(targetStore, store)}</>
   if (view.kind === 'checking') return <main role="status">正在驗證資料版本與升級證據…</main>
   if (view.kind === 'cancelled') return <main className="panel"><p>尚未啟用 V13；原資料保持保留。</p><button onClick={() => setVersion((n) => n + 1)}>重新檢查資料升級</button></main>
   const source = view.source

@@ -12,6 +12,7 @@ export interface AuthIdentity {
 export interface AuthAdapter {
   configured: boolean
   projectId?: string
+  firebaseAuth?: Auth
   verifyIdentity?: (uid: string) => Promise<void>
   subscribe: (onUser: (user: AuthIdentity | null) => void, onError: () => void) => () => void
   signIn: () => Promise<void>
@@ -64,6 +65,7 @@ export function createFirebaseAuthPreviewAdapter(config: FirebasePreviewConfig =
   return {
     configured: true,
     projectId: config.projectId,
+    firebaseAuth: auth,
     verifyIdentity: async (uid) => {
       const user = auth.currentUser
       if (!user || user.uid !== uid) throw new Error('auth/identity-changed')

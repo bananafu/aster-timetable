@@ -91,6 +91,13 @@ export function TeachingOutlineModalV11({ snapshot: initialSnapshot, scope, writ
   const chapter = chapters.find((c) => c.id === chapterId)
   const section = chapter?.units.find((u) => u.id === sectionId)
   const dirty = subjectId !== baselineSubject.current || name !== baselineName.current || JSON.stringify(chapters) !== baseline.current || !!batch.trim() || pending.length > 0 || totalInput !== null
+  const deletionReferences = deletePrompt ? ([
+    ['班級配置（含歷史）', deletePrompt.impact.assignments.length],
+    ['教學紀錄', deletePrompt.impact.sessions.length],
+    ['進度紀錄', deletePrompt.impact.states.length],
+    ['授課時間紀錄', deletePrompt.impact.groups.length],
+    ['資料復原紀錄', deletePrompt.impact.warnings.length],
+  ] satisfies [string, number][]).filter(([, count]) => count > 0) : []
   const writable = !readOnly && !data.projects.find((p) => p.id === scope.projectId)?.archivedAt
   useEffect(() => {
     let alive = true
@@ -429,14 +436,22 @@ export function TeachingOutlineModalV11({ snapshot: initialSnapshot, scope, writ
       {panel !== 'list' && outline && !creating && <button type="button" className="danger-outline outline-delete-plan" disabled={!writable || busy || !draftLoaded || !!restorable || !!allocation || !!deletePrompt || !!subjectConfirmation} onClick={requestDelete}>刪除此計畫</button>}
       {panel !== 'list' && <button className="primary-button" disabled={!writable || busy || !draftLoaded || !!restorable || !!allocation || !!deletePrompt || (!creating && !outline)} onClick={save}>{busy ? '儲存中…' : '儲存'}</button>}
     </footer>
-    {deletePrompt && <Modal trapFocus title="刪除課程計畫？" onClose={() => { if (!busyRef.current) setDeletePrompt(null) }}>
-      <p>計畫「{teachingOutlineNameV11(deletePrompt.impact.outline ?? {})}」。</p>
-      <p>包含 {deletePrompt.impact.revisions.length} 個內容版本、{deletePrompt.impact.chapterCount} 個單元及 {deletePrompt.impact.unitCount} 個章節；
-        班級配置 {deletePrompt.impact.assignments.length} 筆、教學紀錄 {deletePrompt.impact.sessions.length} 筆、進度 {deletePrompt.impact.states.length} 筆、授課時間引用 {deletePrompt.impact.groups.length} 筆、修復證據 {deletePrompt.impact.warnings.length} 筆。</p>
-      {deletePrompt.impact.canDelete ? <><p>將永久刪除此無引用計畫與其未被引用的內容版本，其他計畫、班級配置、教學紀錄與實際授課時間保持不變。此操作無法直接復原；會先保存完整保護備份。</p>
-        {dirty && <p>此計畫尚未儲存的編輯也將放棄；取消可繼續編輯。</p>}</> : <p role="status">{deletePrompt.impact.reason}本次不會刪除任何資料。</p>}
-      {error && <p role="alert" className="form-error">{error}</p>}
-      <div className="form-actions"><button ref={cancelDelete} type="button" disabled={busy} onClick={() => setDeletePrompt(null)}>取消</button>
+    {deletePrompt && <Modal trapFocus title="刪除課程計畫？" className="outline-delete-modal" onClose={() => { if (!busyRef.current) setDeletePrompt(null) }}>
+      <div className="outline-delete-body">
+        <p className="outline-delete-question">確定要刪除「{teachingOutlineNameV11(deletePrompt.impact.outline ?? {})}」嗎？</p>
+        <dl className="outline-delete-summary">
+          <div><dt>單元數量</dt><dd>{deletePrompt.impact.chapterCount}</dd></div>
+          <div><dt>章節數量</dt><dd>{deletePrompt.impact.unitCount}</dd></div>
+        </dl>
+        {deletePrompt.impact.revisions.length > 1 && <p className="outline-delete-note">以上為所有已儲存版本合計；刪除時會一併移除這些版本。</p>}
+        {deletePrompt.impact.canDelete ? <p className="outline-delete-warning">此操作無法直接復原。刪除前將自動建立備份，不影響原有科目及其他課程計畫。</p>
+          : <div role="status" className="outline-delete-warning"><p>{deletionReferences.length ? '此計畫仍有資料引用保護，無法刪除：' : deletePrompt.impact.reason}</p>
+            {deletionReferences.length > 0 && <ul>{deletionReferences.map(([label, count]) => <li key={label}>{label} {count} 筆</li>)}</ul>}
+            <p>本次不會刪除任何資料。</p></div>}
+        {dirty && <p className="outline-delete-note">尚未儲存的編輯將會放棄；取消可繼續編輯。</p>}
+        {error && <p role="alert" className="form-error">{error}</p>}
+      </div>
+      <div className="form-actions outline-delete-footer"><button ref={cancelDelete} type="button" disabled={busy} onClick={() => setDeletePrompt(null)}>取消</button>
         <button type="button" className="danger-primary" disabled={busy || !deletePrompt.impact.canDelete || !writable} onClick={() => { void confirmDelete() }}>{busy ? '刪除中…' : '刪除計畫'}</button></div>
     </Modal>}
     {allocation && <Modal trapFocus title={planLessonDistributionV11(allocation.total, allocation.candidate.units.length).remainder ? '分配剩餘節數' : '確認重新分配節數'} onClose={cancelAllocation}>

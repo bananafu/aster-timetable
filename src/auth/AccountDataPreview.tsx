@@ -33,7 +33,7 @@ const message = (e: unknown) => {
 
 /** Auth remains in the existing gate. This boundary controls only isolated local data leases. */
 export function AccountDataPreview({ children, adapter, backend = localStorage, enableV12 = false }: {
-  children: (store: TeachingStoreV11) => ReactNode; adapter?: AuthAdapter; backend?: TeachingStoreV11; enableV12?: boolean
+  children: (store: TeachingStoreV11, auth: AuthAdapter) => ReactNode; adapter?: AuthAdapter; backend?: TeachingStoreV11; enableV12?: boolean
 }) {
   const auth = useMemo(() => adapter ?? createFirebaseAuthPreviewAdapter(), [adapter])
   const projectId = auth.projectId ?? 'unconfigured-local'
@@ -85,7 +85,7 @@ export function AccountDataPreview({ children, adapter, backend = localStorage, 
 
 function SpaceBoundary({ auth, backend, runtime, projectId, session, children, localWarning, localRequest, enableV12 }: {
   auth: AuthAdapter; backend: TeachingStoreV11; runtime: Runtime; projectId: string; session: PreviewAccountSession
-  children: (store: TeachingStoreV11) => ReactNode; localWarning: string | null; localRequest: LocalRequest | null; enableV12: boolean
+  children: (store: TeachingStoreV11, auth: AuthAdapter) => ReactNode; localWarning: string | null; localRequest: LocalRequest | null; enableV12: boolean
 }) {
   const account = usePreviewAccount()!
   const [active, setActive] = useState<ActiveSpace | null>(null)
@@ -255,7 +255,7 @@ function SpaceBoundary({ auth, backend, runtime, projectId, session, children, l
       {phase === 'leaving' && <p role="status">帳戶已變更，請先處理原資料空間（{active.label}）未儲存的內容。新操作已暫停。</p>}
       {active.offline && <p role="status">離線使用上次已選定的帳戶資料空間：{active.label}。目前無法驗證登入。</p>}
       {error && <p role="alert">{error}</p>}
-      {children(active.lease.store)}
+      {children(active.lease.store, auth)}
     </div>}
     {!active && (phase === 'welcome' || phase === 'blocked' || !session.workspaceRequested ? session.welcome
       : <main className="account-welcome" role="status">正在確認資料空間…</main>)}

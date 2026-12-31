@@ -15,6 +15,7 @@ import { OverviewCalendar } from './components/OverviewCalendar'
 import { Sidebar } from './components/Sidebar'
 import { useAccountSpaceExitGuard } from './auth/AccountSpaceExitContext'
 import { usePreviewAccount } from './auth/PreviewAccountContext'
+import { useSyncRuntime } from './sync/SyncRuntimeContext'
 import { TimetableControls, TimetableForm, TimetableInfoDialog } from './components/TimetableControls'
 import { Topbar } from './components/Topbar'
 import type { ProjectLifecycleActions } from './formalV7ProjectTimetableActions'
@@ -152,6 +153,7 @@ export function FormalCompositionWithManagement({ management, teachingPort, teac
 export function FormalV9Workspace({ data, selection, onProjectChange, onTimetableChange, source,
   initialWeekStart, initialPage = 'dashboard', teaching }: FormalV9WorkspaceProps) {
   const account = usePreviewAccount()
+  const sync = useSyncRuntime()
   const formal = source.kind === 'formal' ? source : null
   const host = formal?.management.host ?? null
   const controller = formal?.management.controller ?? null
@@ -168,6 +170,7 @@ export function FormalV9Workspace({ data, selection, onProjectChange, onTimetabl
     [data, project?.id])
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [sidebarCollapsed, setSidebarCollapsed] = useState(true)
+  const [firstUseDraft, setFirstUseDraft] = useState(false)
   const [weekStart, setWeekStart] = useState(() => startOfWeek(initialWeekStart ?? new Date(), 0))
   const [activePage, setActivePage] = useState<WorkspacePage>(initialPage)
   const registerPageExit = teaching?.registerPageExit
@@ -207,6 +210,11 @@ export function FormalV9Workspace({ data, selection, onProjectChange, onTimetabl
   const writable = hostWritable && !pending
   const modalOpen = Boolean(resource || lifecycle || tableDialog || addChoiceOpen || lessonEditor || oneOffEditor
     || eventManagerOpen || teaching?.busy || previewLesson)
+  const setEditorBlocked = sync?.setEditorBlocked
+  useEffect(() => {
+    setEditorBlocked?.(modalOpen || pending || firstUseDraft)
+  }, [setEditorBlocked, modalOpen, pending, firstUseDraft])
+  useEffect(() => () => setEditorBlocked?.(false), [setEditorBlocked])
   useAccountSpaceExitGuard(modalOpen || pending)
   const status: StorageStatus = teaching?.storageStatus ?? (source.kind === 'preview' ? 'conflict'
     : host?.status === 'conflict' ? 'conflict'
@@ -461,7 +469,7 @@ export function FormalV9Workspace({ data, selection, onProjectChange, onTimetabl
       academicManagementEnabled={Boolean(project) && Boolean(academicPort)}
       subjectCount={subjectPort?.view?.configuredSubjects.length ?? 0} classCount={classPort?.classes.length ?? 0}
       subjectManagerButtonRef={subjectTrigger} classManagerButtonRef={classTrigger} teachingEnabled={!!teaching}
-      accountExitBlocked={modalOpen || pending || Boolean(teaching?.busy && !teaching.recordOpen)}
+      accountExitBlocked={modalOpen || pending || firstUseDraft || Boolean(teaching?.busy && !teaching.recordOpen)}
       onAccountSignOut={() => {
         if (!account || modalOpen || pending) return
         if (teaching?.recordOpen) teaching.requestNavigation(() => { void account.signOut() })
@@ -476,7 +484,8 @@ export function FormalV9Workspace({ data, selection, onProjectChange, onTimetabl
           { id: 'timetable', label: '新增空白課表', onSelect: () => openTimetable('create'),
             disabled: !project || modalOpen || pending, reason: !project ? '請先建立課表專案。' : undefined }]} />
       {viewData && (!project && projectActions
-        ? <FirstUseView data={viewData} actions={projectActions} pending={pending} readOnly={!writable} protectDrafts />
+        ? <FirstUseView data={viewData} actions={projectActions} pending={pending} readOnly={!writable} protectDrafts
+          onDraftChange={setFirstUseDraft} />
         : project ? <div className="content"><section className="page-heading">
           <div><h1>{activePage === 'dashboard' ? '總覽' : activePage === 'teaching' ? '教學進度' : '課表'}</h1></div><div className="page-heading-side">
             {timetables.length > 0 && <TimetableControls timetables={timetables} selected={timetable}

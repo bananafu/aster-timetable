@@ -1,4 +1,4 @@
-import { AlertCircle, CalendarDays, Check, GraduationCap, LayoutDashboard, LibraryBig, ListChecks, Settings, Shapes, UserRound, Users, X } from 'lucide-react'
+import { AlertCircle, CalendarDays, Check, Cloud, GraduationCap, LayoutDashboard, LibraryBig, ListChecks, Settings, Shapes, UserRound, Users, X } from 'lucide-react'
 import { useId, useLayoutEffect, useRef, useState, type Ref } from 'react'
 import { createPortal } from 'react-dom'
 import { usePreviewAccount } from '../auth/PreviewAccountContext'
@@ -6,6 +6,8 @@ import type { StorageStatus } from '../hooks/useLocalStorage'
 import type { TimetableProject } from '../types'
 import { MobileBottomNavigation } from './PreviewShellNavigation'
 import { PreviewProjectSwitcher } from './PreviewProjectSwitcher'
+import { useSyncRuntime, useSyncView } from '../sync/SyncRuntimeContext'
+import { syncStatusText } from '../sync/syncRuntimeController'
 
 interface SidebarProps {
   activePage: string
@@ -43,6 +45,8 @@ const navItems = [
 
 export function Sidebar({ activePage, onNavigate, open, onOpen, onClose, storageStatus, projects, activeProjectId, onProjectChange, canManageResources = Boolean(activeProjectId) && storageStatus === 'saved', resourceMode = null, subjectCount, classCount, collapsed, onCollapsedChange, subjectManagerButtonRef, classManagerButtonRef, projectSelectionDisabled = false, workspaceUnavailableReason, workspaceUnavailableReasons, storageLabel, teachingEnabled = false, academicManagementEnabled = false, accountExitBlocked = false, onAccountSignOut }: SidebarProps) {
   const account = usePreviewAccount()
+  const sync = useSyncRuntime(), syncView = useSyncView(sync?.controller ?? null)
+  const cloudLabel = syncView ? syncStatusText[syncView.status] : sync?.error ? '同步設定無法驗證' : null
   const [accountOpen, setAccountOpen] = useState(false)
   const accountTrigger = useRef<HTMLButtonElement>(null)
   const accountMenu = useRef<HTMLDivElement>(null)
@@ -136,14 +140,34 @@ export function Sidebar({ activePage, onNavigate, open, onOpen, onClose, storage
             {statusLabel}
           </div>
           {account && <div className="preview-account">
-            <button ref={accountTrigger} type="button" aria-label="帳戶" aria-expanded={accountOpen} aria-haspopup="dialog" aria-controls={accountOpen ? accountMenuId : undefined} title={collapsed ? '帳戶' : undefined}
+            <button ref={accountTrigger} type="button" aria-label={cloudLabel ? `帳戶，雲端同步：${cloudLabel}` : '帳戶'} aria-expanded={accountOpen} aria-haspopup="dialog" aria-controls={accountOpen ? accountMenuId : undefined} title={collapsed ? cloudLabel ?? '帳戶' : undefined}
               onClick={() => setAccountOpen((value) => !value)}>
               {account.user?.photoURL ? <img className="account-avatar" src={account.user.photoURL} alt="" referrerPolicy="no-referrer" />
                 : <UserRound size={19} strokeWidth={1.8} />}
               <span className="sidebar-item-label">{account.user?.name || account.user?.email || '本機模式'}</span>
+              {account.user && cloudLabel && <span className={`sync-cloud sync-cloud-${syncView?.status ?? 'failed'}`} role="img" aria-label={`雲端同步：${cloudLabel}`} title={cloudLabel}><Cloud size={17} strokeWidth={1.8} /></span>}
             </button>
             {accountOpen && createPortal(<div ref={accountMenu} id={accountMenuId} className="preview-account-menu" role="dialog" aria-label="帳戶設定">
               <p>{account.user ? account.user.email || account.user.name : '目前使用本機模式'}</p>
+              {account.user && sync && <div className="sync-account-menu">
+                <p className="sync-account-status"><Cloud size={16} aria-hidden="true" />{cloudLabel}</p>
+                {syncView?.enabled && <p>最後成功同步：{syncView.lastSyncedAt ? new Date(syncView.lastSyncedAt).toLocaleString('zh-TW') : '尚無紀錄'}</p>}
+                {syncView?.error && <p role="alert">{syncView.error}</p>}
+                {sync.error && <p role="alert">{sync.error}</p>}
+                {sync.controller && syncView && <>
+                  {syncView.status === 'conflict' && <button type="button" disabled={syncView.busy || accountExitBlocked}
+                    onClick={() => { void sync.controller?.openConflict().catch(() => undefined); setAccountOpen(false) }}>處理同步衝突</button>}
+                  {syncView.enabled ? <>
+                  {syncView.status === 'unauthorized' && <button type="button" disabled={syncView.busy || accountExitBlocked}
+                    onClick={() => { void sync.controller?.reauthorize().catch(() => undefined); setAccountOpen(false) }}>重新授權</button>}
+                  <button type="button" disabled={syncView.busy || accountExitBlocked || syncView.status === 'unauthorized'}
+                    onClick={() => { void sync.controller?.manual(); setAccountOpen(false) }}>立即同步</button>
+                  <button type="button" disabled={syncView.busy || accountExitBlocked}
+                    onClick={() => { sync.openSettings(); setAccountOpen(false) }}>同步設定</button>
+                  </> : syncView.status !== 'conflict' && <button type="button" disabled={syncView.busy || accountExitBlocked}
+                    onClick={() => { void sync.controller?.enable().catch(() => undefined); setAccountOpen(false) }}>啟用雲端同步</button>}
+                </>}
+              </div>}
               {account.user ? <button type="button" disabled={account.busy || accountExitBlocked}
                 onClick={() => { onAccountSignOut?.(); setAccountOpen(false) }}>登出</button>
                 : <button type="button" disabled={!account.configured || account.busy || accountExitBlocked}

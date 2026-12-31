@@ -17,7 +17,7 @@ interface View { kind: 'checking' | 'upgrade' | 'confirm' | 'active' | 'recovery
   plan?: UpgradePlanV12; inspection?: V11RecoveryInspection; target?: V11HostSnapshot; rolledBack?: boolean }
 const message = '資料升級或驗證尚未完成。原 V11、V12 候選、備份與故障證據已保留；未切換至其他資料空間。'
 /** Mounts only one verified Host. It never activates existing data merely because a link was opened. */
-export function V12RuntimeBoundary({ store, children, nextVersion = false }: { store: TeachingStoreV11; nextVersion?: boolean; children: (target: TeachingStoreV11) => ReactNode }) {
+export function V12RuntimeBoundary({ store, children, nextVersion = false }: { store: TeachingStoreV11; nextVersion?: boolean; children: (target: TeachingStoreV11, accountStore: TeachingStoreV11) => ReactNode }) {
   const account = usePreviewAccount(), owner = v11StorageScope(store)?.owner
   const sourceLabel = owner?.uid ? account?.user?.uid === owner.uid ? account.user.email || account.user.name || '目前 Google 帳戶' : '上次選定的帳戶離線空間' : '未登入本機資料空間'
   const [view, setView] = useState<View>({ kind: 'checking' }), [owners, setOwners] = useState<Record<string, string[]>>({})
@@ -77,7 +77,7 @@ export function V12RuntimeBoundary({ store, children, nextVersion = false }: { s
       const anchor = document.createElement('a'); anchor.href = url; anchor.download = 'toki-v12-recovery.json'; anchor.click(); URL.revokeObjectURL(url)
     } catch { setError(message) }
   }
-  if (view.kind === 'active') return nextVersion ? <V13RuntimeBoundary store={store}>{children}</V13RuntimeBoundary> : <>{children(targetStore)}</>
+  if (view.kind === 'active') return nextVersion ? <V13RuntimeBoundary store={store}>{children}</V13RuntimeBoundary> : <>{children(targetStore, store)}</>
   if (view.kind === 'checking') return <main role="status">正在驗證資料版本與升級證據…</main>
   if (view.kind === 'cancelled') return <main className="panel"><p>尚未啟用 V12；原資料保持保留。</p><button onClick={() => setVersion((n) => n + 1)}>重新檢查資料升級</button></main>
   const source = view.source, missing = source ? unreferencedClassesV12(source.data) : []

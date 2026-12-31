@@ -1,4 +1,4 @@
-import { APP_DATA_V12_KEY, V12_ACTIVATION_KEY, V12_BACKUP_PREFIX, V12_UPGRADE_KEY } from './data/v12Keys'
+import { APP_DATA_V13_KEY, V13_ACTIVATION_KEY, V13_BACKUP_PREFIX, V13_UPGRADE_KEY } from './data/v13Keys'
 import { queuedSpaceLocks } from './test/accountSpaceFixture'
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
@@ -188,7 +188,7 @@ describe('formal runtime entry', () => {
     expect(v9Mount).not.toHaveBeenCalled()
   })
 
-  it('initializes only after confirmation and mounts formal V12 after gate verification', async () => {
+  it('initializes only after confirmation and mounts formal V13 after gate verification', async () => {
     provideLock()
     const writes = vi.spyOn(Storage.prototype, 'setItem')
     render(<FormalAppEntry />)
@@ -197,8 +197,8 @@ describe('formal runtime entry', () => {
     fireEvent.click(screen.getByRole('button', { name: '建立' }))
     expect(await screen.findByText('V12 formal App')).toBeTruthy()
     expect(screen.queryByText('V7 formal App')).toBeNull()
-    expect(writes.mock.calls.filter(([key]) => key === APP_DATA_V12_KEY)).toHaveLength(1)
-    expect(writes.mock.calls.filter(([key]) => key === V12_ACTIVATION_KEY)).toHaveLength(2)
+    expect(writes.mock.calls.filter(([key]) => key === APP_DATA_V13_KEY)).toHaveLength(1)
+    expect(writes.mock.calls.filter(([key]) => key === V13_ACTIVATION_KEY)).toHaveLength(2)
   })
 
   it('cancels without writing or remounting V7, and allows a new session to ask again', async () => {
@@ -241,7 +241,7 @@ describe('formal runtime entry', () => {
     fireEvent.click(createButtons[0])
     fireEvent.click(createButtons[1])
     await waitFor(() => expect(screen.getAllByText('V12 formal App')).toHaveLength(2))
-    expect(Object.keys(localStorage).filter((key) => key.startsWith(V12_BACKUP_PREFIX))).toHaveLength(1)
+    expect(Object.keys(localStorage).filter((key) => key.startsWith(V13_BACKUP_PREFIX))).toHaveLength(1)
   })
 
   it.each([
@@ -298,15 +298,15 @@ describe('formal runtime entry', () => {
     provideLock()
     const original = Storage.prototype.getItem
     vi.spyOn(Storage.prototype, 'getItem').mockImplementation(function (this: Storage, key: string) {
-      if (key === V12_UPGRADE_KEY && original.call(this, key) !== null) return '{corrupt-readback}'
+      if (key === V13_UPGRADE_KEY && original.call(this, key) !== null) return '{corrupt-readback}'
       return original.call(this, key)
     })
     render(<FormalAppEntry />)
     expect(await screen.findByRole('dialog', { name: '開始使用 Toki' })).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: '建立' }))
     expect((await screen.findByRole('alert')).textContent).toContain('備份驗證失敗')
-    expect(Object.keys(localStorage).some((key) => key === V12_UPGRADE_KEY)).toBe(true)
-    expect(localStorage.getItem(APP_DATA_V12_KEY)).toBeNull()
+    expect(Object.keys(localStorage).some((key) => key === V13_UPGRADE_KEY)).toBe(true)
+    expect(localStorage.getItem(APP_DATA_V13_KEY)).toBeNull()
     expect((screen.getByRole('button', { name: '建立' }) as HTMLButtonElement).disabled).toBe(true)
   })
 
@@ -314,16 +314,16 @@ describe('formal runtime entry', () => {
     provideLock()
     const original = Storage.prototype.setItem
     vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, key: string, value: string) {
-      if (key === APP_DATA_V12_KEY) throw new Error('document-write-failed')
+      if (key === APP_DATA_V13_KEY) throw new Error('document-write-failed')
       return original.call(this, key, value)
     })
     const first = render(<FormalAppEntry />)
     expect(await screen.findByRole('dialog', { name: '開始使用 Toki' })).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: '建立' }))
     expect((await screen.findByRole('alert')).textContent).toContain('工作環境寫入失敗')
-    expect(JSON.parse(localStorage.getItem(V12_ACTIVATION_KEY) ?? '{}').status).toBe('preparing')
-    expect(Object.keys(localStorage).some((key) => key.startsWith(V12_BACKUP_PREFIX))).toBe(true)
-    expect(localStorage.getItem(APP_DATA_V12_KEY)).toBeNull()
+    expect(JSON.parse(localStorage.getItem(V13_UPGRADE_KEY) ?? '{}').status).toBe('preparing')
+    expect(Object.keys(localStorage).some((key) => key.startsWith(V13_BACKUP_PREFIX))).toBe(true)
+    expect(localStorage.getItem(APP_DATA_V13_KEY)).toBeNull()
     first.unmount()
     render(<FormalAppEntry />)
     expect(await screen.findByRole('dialog', { name: '資料空間需要復原' })).toBeTruthy()

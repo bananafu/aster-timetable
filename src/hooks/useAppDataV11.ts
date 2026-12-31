@@ -8,7 +8,7 @@ export type V11HostState = { status: 'loading' | 'blocked'; snapshot: null; erro
   | { status: 'active'; snapshot: V11HostSnapshot; error: null }
 
 /** Future UI adapter hook. It does not activate V11 or mount in the R5-D-5B formal Runtime. */
-export function useAppDataV11(storage: Store): {
+export function useAppDataV11(storage: Store, onCommitted?: (receipt: V11Receipt) => Promise<void> | void): {
   state: V11HostState
   host: ReturnType<typeof createTeachingHostV11>
   pending: boolean
@@ -41,6 +41,7 @@ export function useAppDataV11(storage: Store): {
     void refresh()
     const onStorage = (event: StorageEvent) => {
       const scope = v11StorageScope(storage)
+      if (scope && event.key?.startsWith(scope.id.replace(/:v13$/, '') + 'toki-r6-sync:')) return
       if (scope ? !scope.acceptsEvent(event.key) : event.key !== null && !event.key.startsWith('aster-timetable-')
         && !event.key.startsWith('toki-v9-') && !event.key.startsWith('toki-v10-')
         && !event.key.startsWith('toki-v11-evidence:')
@@ -68,6 +69,7 @@ export function useAppDataV11(storage: Store): {
       const after = await refresh()
       if (after.status !== 'active' || after.snapshot.expected.raw !== receipt.raw
         || after.snapshot.expected.revision !== receipt.revision) throw new Error('v11-receipt-unverified')
+      try { await onCommitted?.(receipt) } catch { /* Cloud scheduling never changes a successful local Host receipt. */ }
       return receipt
     } catch (error) {
       await refresh()
@@ -75,6 +77,6 @@ export function useAppDataV11(storage: Store): {
     }
     } finally { pendingRef.current = false; setPending(false) }
     })
-  }, [host, refresh, storage])
+  }, [host, refresh, storage, onCommitted])
   return { state, host, pending, refresh, run }
 }

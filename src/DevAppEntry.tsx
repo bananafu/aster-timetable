@@ -2,6 +2,7 @@ import { V13RuntimeBoundary } from './V13RuntimeBoundary'
 import { V12RuntimeBoundary } from './V12RuntimeBoundary'
 import { TeachingRuntimeWorkspace } from './TeachingRuntimeWorkspace'
 import { initializeV13Space } from './data/activationV13'
+import { v11StorageScope } from './data/v11StorageScope'
 import { AccountDataPreview } from './auth/AccountDataPreview'
 import type { TeachingStoreV11 } from './data/v11PreviewFixture'
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
@@ -18,6 +19,7 @@ import { hasActiveFormalV9Structure, inspectFormalRuntime, isV9RuntimeStorageKey
   type FormalRuntimeDecision } from './formalRuntime'
 
 const Upgrade13Preview = import.meta.env.DEV ? lazy(() => import('./V13UpgradePreview').then((module) => ({ default: module.V13UpgradePreview }))) : null
+const Sync13Preview = import.meta.env.DEV ? lazy(() => import('./R6SyncPreview').then((module) => ({ default: module.R6SyncPreview }))) : null
 const UpgradePreview = import.meta.env.DEV ? lazy(() => import('./V12UpgradePreview').then((module) => ({ default: module.V12UpgradePreview }))) : null
 const LocalPreview = import.meta.env.DEV
   ? lazy(() => import('./V9LocalPreview').then((module) => ({ default: module.V9LocalPreview }))) : null
@@ -241,11 +243,17 @@ export function FormalAppEntry({ store = localStorage }: { store?: TeachingStore
 
 /** The production entry never offers or renders the development-only runtime. */
 export function FormalAccountRuntime() {
-  return <AccountDataPreview enableV12>{(store) => <V12RuntimeBoundary store={store} nextVersion>{(target) => <TeachingRuntimeWorkspace store={target} />}</V12RuntimeBoundary>}</AccountDataPreview>
+  return <AccountDataPreview enableV12>{(store, auth) => <V12RuntimeBoundary store={store} nextVersion>
+    {(target, accountStore) => <TeachingRuntimeWorkspace store={target} syncStore={accountStore}
+      syncAuth={v11StorageScope(target)?.documentVersion === 13 ? auth.firebaseAuth : undefined} />}
+  </V12RuntimeBoundary>}</AccountDataPreview>
 }
 
 export function DevAppEntry() {
   const query = new URLSearchParams(window.location.search)
+  if (Sync13Preview && isLocalV9PreviewHost(import.meta.env.DEV, window.location.hostname)
+    && query.getAll('runtime').length === 1 && query.get('runtime') === 'r6-2c-sync-preview')
+    return <Suspense fallback={null}><Sync13Preview /></Suspense>
   if (query.getAll('runtime').length === 1 && query.get('runtime') === 'formal' && query.getAll('account-runtime').length === 1 && query.get('account-runtime') === '1') return <FormalAccountRuntime />
   if (Upgrade13Preview && isLocalV9PreviewHost(import.meta.env.DEV, window.location.hostname) && query.getAll('runtime').length === 1 && ['v13-upgrade-preview', 'v13-ready-preview', 'v13-subject-preview'].includes(query.get('runtime') ?? '')) return <Suspense fallback={null}><Upgrade13Preview /></Suspense>
   if (UpgradePreview && isLocalV9PreviewHost(import.meta.env.DEV, window.location.hostname) && query.getAll('runtime').length === 1 && ['v12-upgrade-preview', 'v12-ready-preview'].includes(query.get('runtime') ?? '')) return <Suspense fallback={null}><UpgradePreview /></Suspense>

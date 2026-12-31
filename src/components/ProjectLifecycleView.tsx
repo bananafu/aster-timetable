@@ -49,17 +49,22 @@ type SharedProps = {
   pending?: boolean
   readOnly?: boolean
   protectDrafts?: boolean
+  onDraftChange?: (active: boolean) => void
 }
 
 /** Presentation boundary: no document setter, storage hook, or runtime conversion. */
 export function FirstUseView({ data, onViewArchived, actions, example, pending = false, readOnly = false,
-  protectDrafts = false }: SharedProps & { example?: ReactNode }) {
+  protectDrafts = false, onDraftChange }: SharedProps & { example?: ReactNode }) {
   const [showCreate, setShowCreate] = useState(false)
   const [showExample, setShowExample] = useState(false)
   const [draft, setDraft] = useState(() => creationDraft(actions))
   const [error, setError] = useState('')
   const archived = data.projects.filter((item) => item.archivedAt)
   const busy = useRef(false)
+  useEffect(() => {
+    onDraftChange?.(protectDrafts && showCreate && Boolean(draft.name.trim()))
+  }, [onDraftChange, protectDrafts, showCreate, draft.name])
+  useEffect(() => () => onDraftChange?.(false), [onDraftChange])
   const cancel = () => {
     if (protectDrafts && (pending || busy.current)) return
     if (protectDrafts && draft.name && !window.confirm('尚有未儲存的專案草稿，確定捨棄？')) return
